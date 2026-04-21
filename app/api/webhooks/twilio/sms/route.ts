@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import {
   formDataToStringRecord,
+  resolveTwilioSmsSignatureUrlForRequest,
   validateTwilioSmsSignature,
 } from "@/lib/inbox/twilio-sms-webhook";
 import { processTwilioInboundSms } from "@/lib/inbox/sms-inbox-service";
@@ -26,17 +27,28 @@ export async function POST(request: Request) {
     return new NextResponse("Bad Request", { status: 400 });
   }
 
-  if (!validateTwilioSmsSignature(authToken, request, params)) {
+  const signatureUrl = resolveTwilioSmsSignatureUrlForRequest(request);
+  if (!validateTwilioSmsSignature(authToken, signatureUrl, request, params)) {
     console.warn("[twilio inbound] invalid or missing Twilio signature");
     return new NextResponse("Forbidden", { status: 403 });
   }
 
   const result = await processTwilioInboundSms(params);
-  if (result.status >= 500) {
+  if (result.status === 503) {
+    // Ambiguous routing is logged in processTwilioInboundSms; 503 so Twilio can retry after data fix.
+    console.error("[twilio inbound] non-success status", result.status);
+  } else if (result.status >= 500) {
     console.error("[twilio inbound] processing error", result.status);
   }
 
-  const httpStatus = result.status >= 500 ? 500 : 200;
+  const httpStatus =
+    result.status === 400
+      ? 400
+      : result.status === 503
+        ? 503
+        : result.status >= 500
+          ? 500
+          : 200;
   return new NextResponse(result.twiml, {
     status: httpStatus,
     headers: { "Content-Type": "text/xml; charset=utf-8" },

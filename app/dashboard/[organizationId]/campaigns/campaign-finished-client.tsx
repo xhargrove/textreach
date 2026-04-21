@@ -3,6 +3,7 @@
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useState } from "react";
+import { zReconcileCampaignResponse } from "@/lib/api/org-api-schemas";
 import { orgApiJson } from "@/lib/api/org-client";
 import type { CampaignDetailDto } from "@/lib/campaigns/types";
 import {
@@ -28,11 +29,9 @@ export function CampaignFinishedClient({ organizationId, campaign }: Props) {
     setReconcileErr(null);
     setReconcileOk(null);
     setReconciling(true);
-    const r = await orgApiJson<{
-      campaign: CampaignDetailDto;
-      reconcile: { finalized: boolean; reason: string };
-    }>(
+    const r = await orgApiJson(
       `/api/organizations/${organizationId}/campaigns/${campaign.id}/reconcile`,
+      zReconcileCampaignResponse,
       { method: "POST" },
     );
     setReconciling(false);

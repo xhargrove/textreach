@@ -1,10 +1,10 @@
+/* eslint-disable @typescript-eslint/no-explicit-any */
 import { SmsMessageDirection } from "@/app/generated/prisma/enums";
-import { Prisma } from "@/app/generated/prisma/client";
 import { ApiError } from "@/lib/api/errors";
 import { normalizeToE164 } from "@/lib/contacts/phone";
-import { formatOutboundSendFailure } from "@/lib/campaigns/campaign-launch-execution";
+import { formatOutboundSendFailure } from "@/lib/campaigns/campaign-errors";
 import { sendOrgOutboundSms } from "@/lib/messaging/messaging-service";
-import { prisma } from "@/lib/prisma";
+import { getSupabaseAdminClient } from "@/lib/supabase/admin";
 import { EMPTY_SMS_TWIML } from "./twilio-sms-webhook";
 import type {
   SmsConversationDetailDto,
@@ -35,7 +35,7 @@ function summaryToDto(
       firstName: string | null;
       lastName: string | null;
     } | null;
-    messages: { body: string; direction: SmsMessageDirection; createdAt: Date }[];
+    messages: { body: string; direction: "INBOUND" | "OUTBOUND"; createdAt: string }[];
     _count: { messages: number };
   },
 ): SmsConversationSummaryDto {
@@ -54,7 +54,7 @@ function summaryToDto(
       ? {
           body: last.body,
           direction: last.direction,
-          createdAt: last.createdAt.toISOString(),
+          createdAt: new Date(last.createdAt).toISOString(),
         }
       : null,
   };
@@ -63,15 +63,17 @@ function summaryToDto(
 export async function processTwilioInboundSms(
   params: Record<string, string>,
 ): Promise<{ status: number; twiml: string }> {
+  const supabase = getSupabaseAdminClient() as any;
   const messageSid = params.MessageSid?.trim();
   if (!messageSid) {
     return { status: 400, twiml: EMPTY_SMS_TWIML };
   }
 
-  const existing = await prisma.smsConversationMessage.findUnique({
-    where: { twilioMessageSid: messageSid },
-    select: { id: true },
-  });
+  const { data: existing } = await supabase
+    .from("SmsConversationMessage")
+    .select("id")
+    .eq("twilioMessageSid", messageSid)
+    .maybeSingle();
   if (existing) {
     return { status: 200, twiml: EMPTY_SMS_TWIML };
   }
@@ -87,10 +89,10 @@ export async function processTwilioInboundSms(
     return { status: 200, twiml: EMPTY_SMS_TWIML };
   }
 
-  const routes = await prisma.sendingPhoneNumber.findMany({
-    where: { e164: toE164 },
-    select: { id: true, organizationId: true },
-  });
+  const { data: routes = [] } = await supabase
+    .from("SendingPhoneNumber")
+    .select("id,organizationId")
+    .eq("e164", toE164);
 
   if (routes.length === 0) {
     console.warn("[twilio inbound] no org for To", { toE164 });
@@ -98,63 +100,71 @@ export async function processTwilioInboundSms(
   }
 
   if (routes.length > 1) {
+    const organizationIds = routes.map((r: any) => r.organizationId);
+    const sendingPhoneNumberIds = routes.map((r: any) => r.id);
     console.error(
-      "[twilio inbound] multiple organizations share the same To number; refusing to route",
-      { toE164, count: routes.length },
+      JSON.stringify({
+        event: "twilio_inbound_route_ambiguous",
+        messageSid,
+        toE164,
+        organizationIds,
+        sendingPhoneNumberIds,
+        count: routes.length,
+        remediation:
+          "Remove duplicate SendingPhoneNumber rows for the same e164; DB enforces @@unique([e164]) on new writes.",
+      }),
     );
-    return { status: 200, twiml: EMPTY_SMS_TWIML };
+    // 503 Service Unavailable — Twilio retries; not 200 (which would drop the message silently).
+    return { status: 503, twiml: EMPTY_SMS_TWIML };
   }
 
   const { id: receivingSendingPhoneNumberId, organizationId } = routes[0]!;
 
-  const contact = await prisma.contact.findFirst({
-    where: {
-      organizationId,
-      phoneE164: participant,
-      deletedAt: null,
-    },
-    select: { id: true },
-  });
+  const { data: contact } = await supabase
+    .from("Contact")
+    .select("id")
+    .eq("organizationId", organizationId)
+    .eq("phoneE164", participant)
+    .is("deletedAt", null)
+    .maybeSingle();
 
   try {
-    await prisma.$transaction(async (tx) => {
-      const conv = await tx.smsConversation.upsert({
-        where: {
-          organizationId_participantPhoneE164: {
-            organizationId,
-            participantPhoneE164: participant,
-          },
-        },
-        create: {
+    const nowIso = new Date().toISOString();
+    const { data: conv, error: convError } = await supabase
+      .from("SmsConversation")
+      .upsert(
+        {
           organizationId,
           participantPhoneE164: participant,
           contactId: contact?.id ?? null,
           receivingSendingPhoneNumberId,
+          updatedAt: nowIso,
         },
-        update: {
-          updatedAt: new Date(),
-          ...(contact?.id ? { contactId: contact.id } : {}),
-        },
-      });
-
-      await tx.smsConversationMessage.create({
-        data: {
-          conversationId: conv.id,
-          direction: SmsMessageDirection.INBOUND,
-          body,
-          fromE164: participant,
-          toE164,
-          twilioMessageSid: messageSid,
-        },
-      });
-
-      await tx.smsConversation.update({
-        where: { id: conv.id },
-        data: { updatedAt: new Date() },
-      });
+        { onConflict: "organizationId,participantPhoneE164" },
+      )
+      .select("id")
+      .single();
+    if (convError || !conv) {
+      throw new Error(`failed_upsert_conversation:${convError?.message ?? "unknown"}`);
+    }
+    const { error: msgError } = await supabase.from("SmsConversationMessage").insert({
+      conversationId: conv.id,
+      direction: SmsMessageDirection.INBOUND,
+      body,
+      fromE164: participant,
+      toE164,
+      twilioMessageSid: messageSid,
     });
+    if (msgError) throw new Error(`failed_insert_inbound_message:${msgError.message}`);
+    await supabase.from("SmsConversation").update({ updatedAt: nowIso }).eq("id", conv.id);
   } catch (e) {
-    if (e instanceof Prisma.PrismaClientKnownRequestError && e.code === "P2002") {
+    if (
+      typeof e === "object" &&
+      e !== null &&
+      "code" in e &&
+      ((e as { code?: string }).code === "23505" ||
+        (e as { code?: string }).code === "P2002")
+    ) {
       return { status: 200, twiml: EMPTY_SMS_TWIML };
     }
     console.error("[twilio inbound] persist failed", e);
@@ -164,33 +174,27 @@ export async function processTwilioInboundSms(
   return { status: 200, twiml: EMPTY_SMS_TWIML };
 }
 
-const listInclude = {
-  contact: { select: { firstName: true, lastName: true } },
-  messages: {
-    orderBy: { createdAt: "desc" as const },
-    take: 1,
-    select: { body: true, direction: true, createdAt: true },
-  },
-  _count: { select: { messages: true } },
-};
-
 export async function listSmsConversations(
   organizationId: string,
   opts: { take: number; cursor?: string },
 ) {
+  const supabase = getSupabaseAdminClient() as any;
   const take = opts.take;
-  const rows = await prisma.smsConversation.findMany({
-    where: { organizationId },
-    orderBy: [{ updatedAt: "desc" }, { id: "desc" }],
-    take: take + 1,
-    ...(opts.cursor
-      ? {
-          skip: 1,
-          cursor: { id: opts.cursor },
-        }
-      : {}),
-    include: listInclude,
-  });
+  let query = supabase
+    .from("SmsConversation")
+    .select(
+      "id,organizationId,participantPhoneE164,contactId,receivingSendingPhoneNumberId,updatedAt,createdAt,contact:Contact(firstName,lastName),messages:SmsConversationMessage(body,direction,createdAt),_count:SmsConversationMessage(count)",
+    )
+    .eq("organizationId", organizationId)
+    .order("updatedAt", { ascending: false })
+    .limit(take + 1);
+  if (opts.cursor) {
+    query = query.lt("id", opts.cursor);
+  }
+  const { data: rows, error } = await query;
+  if (error) {
+    throw new Error(`Failed to list conversations: ${error.message}`);
+  }
 
   let nextCursor: string | undefined;
   let items = rows;
@@ -200,7 +204,7 @@ export async function listSmsConversations(
   }
 
   return {
-    conversations: items.map((r) => summaryToDto(r)),
+    conversations: items.map((r: any) => summaryToDto(r)),
     nextCursor,
   };
 }
@@ -209,13 +213,18 @@ export async function getSmsConversationForOrg(
   organizationId: string,
   conversationId: string,
 ): Promise<SmsConversationDetailDto | null> {
-  const row = await prisma.smsConversation.findFirst({
-    where: { id: conversationId, organizationId },
-    include: {
-      contact: { select: { firstName: true, lastName: true } },
-      _count: { select: { messages: true } },
-    },
-  });
+  const supabase = getSupabaseAdminClient() as any;
+  const { data: row, error } = await supabase
+    .from("SmsConversation")
+    .select(
+      "id,organizationId,participantPhoneE164,contactId,receivingSendingPhoneNumberId,updatedAt,createdAt,contact:Contact(firstName,lastName),messages:SmsConversationMessage(count)",
+    )
+    .eq("id", conversationId)
+    .eq("organizationId", organizationId)
+    .maybeSingle();
+  if (error) {
+    throw new Error(`Failed to load conversation: ${error.message}`);
+  }
   if (!row) {
     return null;
   }
@@ -226,9 +235,9 @@ export async function getSmsConversationForOrg(
     contactId: row.contactId,
     contactDisplay: contactDisplayName(row.contact),
     receivingSendingPhoneNumberId: row.receivingSendingPhoneNumberId,
-    updatedAt: row.updatedAt.toISOString(),
-    createdAt: row.createdAt.toISOString(),
-    messageCount: row._count.messages,
+    updatedAt: new Date(row.updatedAt).toISOString(),
+    createdAt: new Date(row.createdAt).toISOString(),
+    messageCount: Array.isArray(row.messages) ? row.messages.length : 0,
   };
 }
 
@@ -241,7 +250,7 @@ export function messageToDto(m: {
   toE164: string;
   twilioMessageSid: string | null;
   providerError: string | null;
-  createdAt: Date;
+  createdAt: string | Date;
 }): SmsConversationMessageDto {
   return {
     id: m.id,
@@ -252,7 +261,7 @@ export function messageToDto(m: {
     toE164: m.toE164,
     twilioMessageSid: m.twilioMessageSid,
     providerError: m.providerError,
-    createdAt: m.createdAt.toISOString(),
+    createdAt: new Date(m.createdAt).toISOString(),
   };
 }
 
@@ -265,10 +274,13 @@ export async function listSmsConversationMessages(
   conversationId: string,
   opts: { take: number; beforeCreatedAt?: string },
 ) {
-  const conv = await prisma.smsConversation.findFirst({
-    where: { id: conversationId, organizationId },
-    select: { id: true },
-  });
+  const supabase = getSupabaseAdminClient() as any;
+  const { data: conv } = await supabase
+    .from("SmsConversation")
+    .select("id")
+    .eq("id", conversationId)
+    .eq("organizationId", organizationId)
+    .maybeSingle();
   if (!conv) {
     throw ApiError.notFound("Conversation not found");
   }
@@ -282,19 +294,23 @@ export async function listSmsConversationMessages(
     }
   }
 
-  const rows = await prisma.smsConversationMessage.findMany({
-    where: {
-      conversationId,
-      ...(before ? { createdAt: { lt: before } } : {}),
-    },
-    orderBy: { createdAt: "desc" },
-    take: take + 1,
-  });
+  let query = supabase
+    .from("SmsConversationMessage")
+    .select(
+      "id,conversationId,direction,body,fromE164,toE164,twilioMessageSid,providerError,createdAt",
+    )
+    .eq("conversationId", conversationId)
+    .order("createdAt", { ascending: false })
+    .limit(take + 1);
+  if (before) {
+    query = query.lt("createdAt", before.toISOString());
+  }
+  const { data: rows = [] } = await query;
 
   let nextOlderCursor: string | undefined;
   let items = rows;
   if (rows.length > take) {
-    nextOlderCursor = rows[take]!.createdAt.toISOString();
+    nextOlderCursor = new Date(rows[take]!.createdAt).toISOString();
     items = rows.slice(0, take);
   }
 
@@ -310,12 +326,15 @@ export async function replyToSmsConversation(
   conversationId: string,
   input: { body: string; sendingPhoneNumberId?: string | null },
 ) {
-  const conv = await prisma.smsConversation.findFirst({
-    where: { id: conversationId, organizationId },
-    include: {
-      receivingSendingPhoneNumber: { select: { e164: true } },
-    },
-  });
+  const supabase = getSupabaseAdminClient() as any;
+  const { data: conv } = await supabase
+    .from("SmsConversation")
+    .select(
+      "id,participantPhoneE164,receivingSendingPhoneNumberId,receivingSendingPhoneNumber:SendingPhoneNumber(e164)",
+    )
+    .eq("id", conversationId)
+    .eq("organizationId", organizationId)
+    .maybeSingle();
   if (!conv) {
     throw ApiError.notFound("Conversation not found");
   }
@@ -342,38 +361,28 @@ export async function replyToSmsConversation(
       },
     );
 
-    await prisma.$transaction(async (tx) => {
-      await tx.smsConversationMessage.create({
-        data: {
-          conversationId: conv.id,
-          direction: SmsMessageDirection.OUTBOUND,
-          body,
-          fromE164: fromE164 || fallbackFrom,
-          toE164: conv.participantPhoneE164,
-          twilioMessageSid: messageSid,
-        },
-      });
-      await tx.smsConversation.update({
-        where: { id: conv.id },
-        data: { updatedAt: new Date() },
-      });
+    const nowIso = new Date().toISOString();
+    await supabase.from("SmsConversationMessage").insert({
+      conversationId: conv.id,
+      direction: SmsMessageDirection.OUTBOUND,
+      body,
+      fromE164: fromE164 || fallbackFrom,
+      toE164: conv.participantPhoneE164,
+      twilioMessageSid: messageSid,
     });
+    await supabase.from("SmsConversation").update({ updatedAt: nowIso }).eq("id", conv.id);
   } catch (e) {
     const errText = formatOutboundSendFailure(e);
-    await prisma.smsConversationMessage.create({
-      data: {
-        conversationId: conv.id,
-        direction: SmsMessageDirection.OUTBOUND,
-        body,
-        fromE164: fallbackFrom || "?",
-        toE164: conv.participantPhoneE164,
-        providerError: errText,
-      },
+    const nowIso = new Date().toISOString();
+    await supabase.from("SmsConversationMessage").insert({
+      conversationId: conv.id,
+      direction: SmsMessageDirection.OUTBOUND,
+      body,
+      fromE164: fallbackFrom || "?",
+      toE164: conv.participantPhoneE164,
+      providerError: errText,
     });
-    await prisma.smsConversation.update({
-      where: { id: conv.id },
-      data: { updatedAt: new Date() },
-    });
+    await supabase.from("SmsConversation").update({ updatedAt: nowIso }).eq("id", conv.id);
     if (e instanceof ApiError) {
       throw e;
     }

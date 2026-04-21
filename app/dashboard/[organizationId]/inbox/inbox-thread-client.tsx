@@ -3,6 +3,10 @@
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useCallback, useState } from "react";
+import {
+  zConversationReplyResponse,
+  zPaginatedThreadMessages,
+} from "@/lib/api/org-api-schemas";
 import { orgApiJson } from "@/lib/api/org-client";
 import type {
   SmsConversationDetailDto,
@@ -75,10 +79,10 @@ export function InboxThreadClient({
     const qs = new URLSearchParams();
     qs.set("limit", "50");
     qs.set("beforeCreatedAt", nextOlder);
-    const res = await orgApiJson<{
-      messages: SmsConversationMessageDto[];
-      nextOlderCursor?: string;
-    }>(`${apiBase}/messages?${qs}`);
+    const res = await orgApiJson(
+      `${apiBase}/messages?${qs}`,
+      zPaginatedThreadMessages,
+    );
     setLoadingOlder(false);
     if (!res.ok) {
       setError(`${res.error.code}: ${res.error.message}`);
@@ -107,8 +111,9 @@ export function InboxThreadClient({
       if (sendingPhoneId) {
         payload.sendingPhoneNumberId = sendingPhoneId;
       }
-      const res = await orgApiJson<{ conversation: SmsConversationDetailDto }>(
+      const res = await orgApiJson(
         `${apiBase}/reply`,
+        zConversationReplyResponse,
         { method: "POST", body: JSON.stringify(payload) },
       );
       setSending(false);

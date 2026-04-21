@@ -2,6 +2,7 @@
 
 import Link from "next/link";
 import { useState } from "react";
+import { zContactMutationResponse } from "@/lib/api/org-api-schemas";
 import { orgApiJson } from "@/lib/api/org-client";
 import type { ContactDto, ListSummary, TagSummary } from "@/lib/contacts/types";
 import {
@@ -92,7 +93,7 @@ export function ContactDetailClient({
     if (notes.trim()) body.notes = notes.trim();
     else body.notes = null;
 
-    const res = await orgApiJson<{ contact: ContactDto }>(contactUrl, {
+    const res = await orgApiJson(contactUrl, zContactMutationResponse, {
       method: "PATCH",
       body: JSON.stringify(body),
     });
@@ -109,7 +110,7 @@ export function ContactDetailClient({
     setError(null);
     setInfo(null);
     setSaving(true);
-    const res = await orgApiJson<{ contact: ContactDto }>(contactUrl, {
+    const res = await orgApiJson(contactUrl, zContactMutationResponse, {
       method: "PATCH",
       body: JSON.stringify({ archived }),
     });
@@ -126,11 +127,12 @@ export function ContactDetailClient({
     setListBusy(listId);
     setError(null);
     const res = has
-      ? await orgApiJson<{ contact: ContactDto }>(
+      ? await orgApiJson(
           `${contactUrl}/lists/${listId}`,
+          zContactMutationResponse,
           { method: "DELETE" },
         )
-      : await orgApiJson<{ contact: ContactDto }>(`${contactUrl}/lists`, {
+      : await orgApiJson(`${contactUrl}/lists`, zContactMutationResponse, {
           method: "POST",
           body: JSON.stringify({ listId }),
         });
@@ -147,11 +149,12 @@ export function ContactDetailClient({
     setTagBusy(tagId);
     setError(null);
     const res = has
-      ? await orgApiJson<{ contact: ContactDto }>(
+      ? await orgApiJson(
           `${contactUrl}/tags/${tagId}`,
+          zContactMutationResponse,
           { method: "DELETE" },
         )
-      : await orgApiJson<{ contact: ContactDto }>(`${contactUrl}/tags`, {
+      : await orgApiJson(`${contactUrl}/tags`, zContactMutationResponse, {
           method: "POST",
           body: JSON.stringify({ tagId }),
         });

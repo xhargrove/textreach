@@ -22,16 +22,34 @@ export default function Home() {
         </p>
         <p className="text-sm text-zinc-500 dark:text-zinc-500">
           APIs require an authenticated session and membership (see{" "}
-          <code className="font-mono text-xs">lib/auth/session.ts</code>
-          ). Until that is wired, the UI will show API errors such as{" "}
-          <code className="font-mono text-xs">UNAUTHORIZED</code>.
+          <code className="font-mono text-xs">lib/auth/session.ts</code>{" "}
+          and <code className="font-mono text-xs">lib/auth/require-org-member.ts</code>
+          ). For local development only, set{" "}
+          <code className="font-mono text-xs">DEV_IMPERSONATE_USER_ID</code>{" "}
+          to a real <code className="font-mono text-xs">User.id</code> (see{" "}
+          <code className="font-mono text-xs">.env.example</code>
+          ) when no session exists.
         </p>
-        <Link
-          href="/dashboard"
-          className="inline-flex rounded-lg border border-zinc-300 px-4 py-2 text-sm font-medium text-zinc-900 hover:bg-zinc-100 dark:border-zinc-700 dark:text-zinc-100 dark:hover:bg-zinc-900"
-        >
-          Dashboard index
-        </Link>
+        <div className="flex flex-wrap gap-3">
+          <Link
+            href="/auth/sign-in"
+            className="inline-flex rounded-lg border border-zinc-300 px-4 py-2 text-sm font-medium text-zinc-900 hover:bg-zinc-100 dark:border-zinc-700 dark:text-zinc-100 dark:hover:bg-zinc-900"
+          >
+            Sign in
+          </Link>
+          <Link
+            href="/auth/sign-up"
+            className="inline-flex rounded-lg border border-zinc-300 px-4 py-2 text-sm font-medium text-zinc-900 hover:bg-zinc-100 dark:border-zinc-700 dark:text-zinc-100 dark:hover:bg-zinc-900"
+          >
+            Create account
+          </Link>
+          <Link
+            href="/dashboard"
+            className="inline-flex rounded-lg border border-zinc-300 px-4 py-2 text-sm font-medium text-zinc-900 hover:bg-zinc-100 dark:border-zinc-700 dark:text-zinc-100 dark:hover:bg-zinc-900"
+          >
+            Dashboard index
+          </Link>
+        </div>
       </main>
     </div>
   );

@@ -1,5 +1,8 @@
 import Link from "next/link";
+import { redirect } from "next/navigation";
 import type { ReactNode } from "react";
+import { getServerSessionUserId } from "@/lib/auth/session";
+import { SignOutButton } from "@/app/dashboard/sign-out-button";
 
 export default async function DashboardOrganizationLayout({
   children,
@@ -9,6 +12,10 @@ export default async function DashboardOrganizationLayout({
   params: Promise<{ organizationId: string }>;
 }) {
   const { organizationId } = await params;
+  const userId = await getServerSessionUserId();
+  if (!userId) {
+    redirect(`/auth/sign-in?next=${encodeURIComponent(`/dashboard/${organizationId}/contacts`)}`);
+  }
   const base = `/dashboard/${organizationId}`;
 
   return (
@@ -54,6 +61,7 @@ export default async function DashboardOrganizationLayout({
             >
               Home
             </Link>
+            <SignOutButton />
           </nav>
         </div>
       </header>

@@ -2,8 +2,8 @@
 
 import { useRouter } from "next/navigation";
 import { useState } from "react";
+import { zContactMutationResponse } from "@/lib/api/org-api-schemas";
 import { orgApiJson } from "@/lib/api/org-client";
-import type { ContactDto } from "@/lib/contacts/types";
 import {
   alertErrorClass,
   alertSuccessClass,
@@ -48,8 +48,9 @@ export function NewContactForm({ organizationId }: Props) {
     if (source.trim()) body.source = source.trim();
     if (notes.trim()) body.notes = notes.trim();
 
-    const res = await orgApiJson<{ contact: ContactDto }>(
+    const res = await orgApiJson(
       `/api/organizations/${organizationId}/contacts`,
+      zContactMutationResponse,
       { method: "POST", body: JSON.stringify(body) },
     );
     setSubmitting(false);

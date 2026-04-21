@@ -2,6 +2,7 @@
 
 import Link from "next/link";
 import { useCallback, useState } from "react";
+import { zPaginatedContacts } from "@/lib/api/org-api-schemas";
 import { orgApiJson } from "@/lib/api/org-client";
 import type { ContactDto } from "@/lib/contacts/types";
 import {
@@ -50,8 +51,9 @@ export function ContactsListClient({ organizationId, initial }: Props) {
       if (includeArchived) qs.set("includeArchived", "true");
       qs.set("limit", "50");
       if (opts.cursor) qs.set("cursor", opts.cursor);
-      const res = await orgApiJson<{ contacts: ContactDto[]; nextCursor: string | null }>(
+      const res = await orgApiJson(
         `${basePath}?${qs.toString()}`,
+        zPaginatedContacts,
       );
       setLoading(false);
       if (!res.ok) {
@@ -63,7 +65,7 @@ export function ContactsListClient({ organizationId, initial }: Props) {
       } else {
         setContacts((prev) => [...prev, ...res.data.contacts]);
       }
-      setNextCursor(res.data.nextCursor);
+      setNextCursor(res.data.nextCursor ?? null);
     },
     [basePath, includeArchived],
   );

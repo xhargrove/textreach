@@ -2,6 +2,7 @@
 
 import Link from "next/link";
 import { useCallback, useState } from "react";
+import { zPaginatedCampaignMessages } from "@/lib/api/org-api-schemas";
 import { orgApiJson } from "@/lib/api/org-client";
 import type { CampaignMessageRowDto } from "@/lib/campaigns/types";
 import {
@@ -53,10 +54,7 @@ export function CampaignMessagesClient({
       const qs = new URLSearchParams();
       qs.set("limit", "50");
       if (opts.cursor) qs.set("cursor", opts.cursor);
-      const res = await orgApiJson<{
-        messages: CampaignMessageRowDto[];
-        nextCursor?: string;
-      }>(`${basePath}?${qs}`);
+      const res = await orgApiJson(`${basePath}?${qs}`, zPaginatedCampaignMessages);
       setLoading(false);
       if (!res.ok) {
         setError(`${res.error.code}: ${res.error.message}`);

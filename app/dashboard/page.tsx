@@ -1,24 +1,43 @@
 import Link from "next/link";
+import { redirect } from "next/navigation";
+import { dashboardEntryRedirect } from "@/lib/auth/auth-navigation";
+import { getServerSessionUserId } from "@/lib/auth/session";
+import { getSupabaseAdminClient } from "@/lib/supabase/admin";
 
-export default function DashboardIndexPage() {
+export default async function DashboardIndexPage() {
+  const userId = await getServerSessionUserId();
+  if (!userId) {
+    redirect("/auth/sign-in?next=%2Fdashboard");
+  }
+
+  const supabase = getSupabaseAdminClient();
+  const { data: firstMembership } = await supabase
+    .from("Membership")
+    .select("organizationId")
+    .eq("userId", userId)
+    .order("createdAt", { ascending: true })
+    .limit(1)
+    .maybeSingle();
+  const firstOrganizationId =
+    ((firstMembership as { organizationId: string } | null)?.organizationId ??
+      null);
+
+  const target = dashboardEntryRedirect({
+    userId,
+    firstOrganizationId,
+  });
+  if (target) {
+    redirect(target);
+  }
+
   return (
     <div className="mx-auto max-w-lg px-6 py-16 font-sans">
       <h1 className="text-2xl font-semibold text-zinc-900 dark:text-zinc-50">
         Dashboard
       </h1>
       <p className="mt-4 text-sm leading-relaxed text-zinc-600 dark:text-zinc-400">
-        Choose an organization by id. There is no placeholder organization in
-        this app—navigate to{" "}
-        <code className="rounded bg-zinc-200 px-1 font-mono text-xs dark:bg-zinc-800">
-          /dashboard/&lt;organizationId&gt;/contacts
-        </code>{" "}
-        with an id that exists in your database and that your signed-in user
-        can access.
-      </p>
-      <p className="mt-6 text-sm text-zinc-500">
-        Append your organization id and{" "}
-        <span className="font-mono text-xs">/contacts</span> to{" "}
-        <span className="font-mono text-xs">/dashboard/</span>.
+        Your account has no organization memberships yet. Create one through the
+        sign-up flow or add a membership row in the database.
       </p>
       <Link
         href="/"

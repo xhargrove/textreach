@@ -3,11 +3,15 @@
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useState } from "react";
+import {
+  zCampaignSummaryDto,
+  zLaunchCampaignResponse,
+  zMessagingReadinessDto,
+  zPreviewRecipientCount,
+} from "@/lib/api/org-api-schemas";
 import { orgApiJson } from "@/lib/api/org-client";
-import type {
-  CampaignDetailDto,
-  CampaignSummaryDto,
-} from "@/lib/campaigns/types";
+import { z } from "zod";
+import type { CampaignDetailDto } from "@/lib/campaigns/types";
 import type { ComposerAudienceOptions } from "./load-campaign-data";
 import {
   alertErrorClass,
@@ -62,8 +66,9 @@ export function CampaignComposerClient({
 
   useEffect(() => {
     void (async () => {
-      const r = await orgApiJson<{ ready: boolean; reasons: string[] }>(
+      const r = await orgApiJson(
         `/api/organizations/${organizationId}/messaging/readiness`,
+        zMessagingReadinessDto,
       );
       if (r.ok && !r.data.ready) {
         setReadinessHint(r.data.reasons.join(" "));
@@ -126,8 +131,9 @@ export function CampaignComposerClient({
     setSaving(true);
     try {
       if (campaignId) {
-        const res = await orgApiJson<{ campaign: CampaignSummaryDto }>(
+        const res = await orgApiJson(
           `${apiBase}/${campaignId}`,
+          z.object({ campaign: zCampaignSummaryDto }),
           { method: "PATCH", body: JSON.stringify(payload) },
         );
         setSaving(false);
@@ -139,8 +145,9 @@ export function CampaignComposerClient({
         router.refresh();
         return;
       }
-      const res = await orgApiJson<{ campaign: CampaignSummaryDto }>(
+      const res = await orgApiJson(
         apiBase,
+        z.object({ campaign: zCampaignSummaryDto }),
         { method: "POST", body: JSON.stringify(payload) },
       );
       setSaving(false);
@@ -162,8 +169,9 @@ export function CampaignComposerClient({
     setError(null);
     setPreviewLoading(true);
     setPreviewCount(null);
-    const res = await orgApiJson<{ count: number }>(
+    const res = await orgApiJson(
       `${apiBase}/preview-recipients`,
+      zPreviewRecipientCount,
       { method: "POST", body: JSON.stringify(audiencePayload()) },
     );
     setPreviewLoading(false);
@@ -192,7 +200,7 @@ export function CampaignComposerClient({
     }
     if (
       !window.confirm(
-        "Send this campaign now? Messages are sent immediately via Twilio.",
+        "Send this campaign now? Outbound messages are processed right after launch (background job).",
       )
     ) {
       return;
@@ -201,7 +209,7 @@ export function CampaignComposerClient({
     try {
       let id = campaignId;
       if (!id) {
-        const cr = await orgApiJson<{ campaign: CampaignSummaryDto }>(apiBase, {
+        const cr = await orgApiJson(apiBase, z.object({ campaign: zCampaignSummaryDto }), {
           method: "POST",
           body: JSON.stringify(payload),
         });
@@ -213,8 +221,9 @@ export function CampaignComposerClient({
         id = cr.data.campaign.id;
         setCampaignId(id);
       } else {
-        const pr = await orgApiJson<{ campaign: CampaignSummaryDto }>(
+        const pr = await orgApiJson(
           `${apiBase}/${id}`,
+          z.object({ campaign: zCampaignSummaryDto }),
           { method: "PATCH", body: JSON.stringify(payload) },
         );
         if (!pr.ok) {
@@ -224,10 +233,11 @@ export function CampaignComposerClient({
         }
       }
 
-      const lr = await orgApiJson<{
-        campaign: CampaignDetailDto;
-        idempotentReplay?: boolean;
-      }>(`${apiBase}/${id}/launch`, { method: "POST" });
+      const lr = await orgApiJson(
+        `${apiBase}/${id}/launch`,
+        zLaunchCampaignResponse,
+        { method: "POST" },
+      );
       setLaunching(false);
       if (!lr.ok) {
         setError(`${lr.error.code}: ${lr.error.message}`);

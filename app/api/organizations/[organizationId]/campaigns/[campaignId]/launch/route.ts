@@ -1,31 +1,66 @@
-import { NextResponse } from "next/server";
+import { after, NextResponse } from "next/server";
 import { runApi } from "@/lib/api/route-handler";
 import { requireOrganizationMember } from "@/lib/auth/require-org-member";
 import { launchCampaign } from "@/lib/campaigns/campaign-service";
+import { runCampaignSendJobWorkerBatch } from "@/lib/campaigns/campaign-send-job-service";
 
 type RouteContext = {
   params: Promise<{ organizationId: string; campaignId: string }>;
 };
 
-/** Allow long synchronous send loops on hosts that honor this (e.g. Vercel). */
-export const maxDuration = 300;
+/** Launch returns quickly; send work continues in `after()` (see below). */
+export const maxDuration = 60;
+
+function afterLaunchDrainJobCount(): number {
+  const raw = process.env.CAMPAIGN_SEND_AFTER_LAUNCH_MAX_JOBS;
+  const n = raw ? Number(raw) : 25;
+  if (!Number.isFinite(n)) {
+    return 25;
+  }
+  return Math.min(Math.max(Math.floor(n), 1), 100);
+}
 
 /**
- * Immediate launch (no scheduler). Transitions DRAFT → SENDING → SENT or DRAFT → FAILED.
- * Response includes `idempotentReplay` when the campaign was already terminal (safe retry).
+ * Transitions DRAFT → SENDING, creates recipient rows + PENDING CampaignSendJob.
+ * When `sendJob` is present, schedules `runCampaignSendJobWorkerBatch` via Next.js `after()`
+ * so Twilio sends run without the browser calling the worker secret endpoint.
+ * For separate hosts / long queues, still use `POST /api/worker/campaign-send-jobs` + cron.
  */
 export async function POST(request: Request, context: RouteContext) {
   return runApi(async () => {
     const { organizationId, campaignId } = await context.params;
     await requireOrganizationMember(request, organizationId);
 
-    const { campaign, idempotentReplay } = await launchCampaign(
-      organizationId,
-      campaignId,
-    );
+    const result = await launchCampaign(organizationId, campaignId);
+
+    if ("sendJob" in result && result.sendJob) {
+      const maxJobs = afterLaunchDrainJobCount();
+      after(() => {
+        void runCampaignSendJobWorkerBatch(maxJobs)
+          .then((r) => {
+            console.log(
+              JSON.stringify({
+                event: "campaign_send_after_launch_drain",
+                processed: r.processed,
+                lastJobId: r.lastJobId,
+                campaignId,
+              }),
+            );
+          })
+          .catch((e: unknown) => {
+            console.error(
+              JSON.stringify({
+                event: "campaign_send_after_launch_drain_failed",
+                campaignId,
+                error: e instanceof Error ? e.message : String(e),
+              }),
+            );
+          });
+      });
+    }
 
     return NextResponse.json({
-      data: { campaign, idempotentReplay },
+      data: result,
     });
   });
 }

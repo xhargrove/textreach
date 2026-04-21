@@ -29,6 +29,29 @@ export class ApiError extends Error {
   }
 }
 
-export function errorBody(code: string, message: string) {
-  return { error: { code, message } };
+/** Robust when ApiError is duplicated across bundles (instanceof may fail). */
+export function isApiError(e: unknown): e is ApiError {
+  return (
+    e instanceof ApiError ||
+    (typeof e === "object" &&
+      e !== null &&
+      (e as ApiError).name === "ApiError" &&
+      typeof (e as ApiError).code === "string" &&
+      typeof (e as ApiError).status === "number" &&
+      typeof (e as ApiError).message === "string")
+  );
+}
+
+export function errorBody(
+  code: string,
+  message: string,
+  details?: Record<string, unknown>,
+) {
+  return {
+    error: {
+      code,
+      message,
+      ...(details && Object.keys(details).length > 0 ? { details } : {}),
+    },
+  };
 }

@@ -1,7 +1,8 @@
+/* eslint-disable @typescript-eslint/no-explicit-any */
 import { NextResponse } from "next/server";
 import { runApi } from "@/lib/api/route-handler";
 import { requireOrganizationMember } from "@/lib/auth/require-org-member";
-import { prisma } from "@/lib/prisma";
+import { getSupabaseAdminClient } from "@/lib/supabase/admin";
 
 type RouteContext = {
   params: Promise<{ organizationId: string }>;
@@ -12,11 +13,19 @@ export async function GET(request: Request, context: RouteContext) {
     const { organizationId } = await context.params;
     await requireOrganizationMember(request, organizationId);
 
-    const tags = await prisma.tag.findMany({
-      where: { organizationId },
-      orderBy: { name: "asc" },
-      select: { id: true, name: true },
-    });
+    const supabase = getSupabaseAdminClient() as any;
+    const { data, error } = await supabase
+      .from("Tag")
+      .select("id,name")
+      .eq("organizationId", organizationId)
+      .order("name", { ascending: true });
+    if (error) {
+      throw new Error(`Failed to load tags: ${error.message}`);
+    }
+    const tags = (data ?? []).map((row: { id: string; name: string }) => ({
+      id: row.id,
+      name: row.name,
+    }));
 
     return NextResponse.json({ data: { tags } });
   });

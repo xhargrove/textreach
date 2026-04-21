@@ -1,11 +1,12 @@
+/* eslint-disable @typescript-eslint/no-explicit-any */
 import { ContactStatus } from "@/app/generated/prisma/enums";
-import { prisma } from "@/lib/prisma";
 import { ApiError } from "@/lib/api/errors";
+import { getSupabaseAdminClient } from "@/lib/supabase/admin";
 import {
   getSegment,
   parseSegmentDefinition,
+  resolveSegmentContacts,
 } from "@/lib/segments/segment-service";
-import { definitionToContactWhere } from "@/lib/segments/segment-evaluator";
 
 export type CampaignTargetSnapshot = {
   targetListIds: string[];
@@ -22,36 +23,47 @@ export async function resolveCampaignRecipientContactIds(
   targets: CampaignTargetSnapshot,
 ): Promise<string[]> {
   const ids = new Set<string>();
+  const supabase = getSupabaseAdminClient() as any;
 
   for (const listId of targets.targetListIds) {
-    const list = await prisma.list.findFirst({
-      where: { id: listId, organizationId },
-      select: { id: true },
-    });
+    const { data: list } = await supabase
+      .from("List")
+      .select("id")
+      .eq("id", listId)
+      .eq("organizationId", organizationId)
+      .maybeSingle();
     if (!list) {
       throw ApiError.badRequest(`Unknown list for this organization: ${listId}`);
     }
-    const rows = await prisma.contactOnList.findMany({
-      where: { listId },
-      select: { contactId: true },
-    });
+    const { data: rows = [], error } = await supabase
+      .from("ContactOnList")
+      .select("contactId")
+      .eq("listId", listId);
+    if (error) {
+      throw new Error(`Failed resolving list contacts: ${error.message}`);
+    }
     for (const r of rows) {
       ids.add(r.contactId);
     }
   }
 
   for (const tagId of targets.targetTagIds) {
-    const tag = await prisma.tag.findFirst({
-      where: { id: tagId, organizationId },
-      select: { id: true },
-    });
+    const { data: tag } = await supabase
+      .from("Tag")
+      .select("id")
+      .eq("id", tagId)
+      .eq("organizationId", organizationId)
+      .maybeSingle();
     if (!tag) {
       throw ApiError.badRequest(`Unknown tag for this organization: ${tagId}`);
     }
-    const rows = await prisma.contactOnTag.findMany({
-      where: { tagId },
-      select: { contactId: true },
-    });
+    const { data: rows = [], error } = await supabase
+      .from("ContactOnTag")
+      .select("contactId")
+      .eq("tagId", tagId);
+    if (error) {
+      throw new Error(`Failed resolving tag contacts: ${error.message}`);
+    }
     for (const r of rows) {
       ids.add(r.contactId);
     }
@@ -64,11 +76,7 @@ export async function resolveCampaignRecipientContactIds(
       throw ApiError.badRequest("Unknown segment for this organization.");
     }
     const definition = parseSegmentDefinition(seg.definition);
-    const where = definitionToContactWhere(organizationId, definition);
-    const contacts = await prisma.contact.findMany({
-      where,
-      select: { id: true },
-    });
+    const contacts = await resolveSegmentContacts(organizationId, definition);
     for (const c of contacts) {
       ids.add(c.id);
     }
@@ -78,15 +86,16 @@ export async function resolveCampaignRecipientContactIds(
     return [];
   }
 
-  const eligible = await prisma.contact.findMany({
-    where: {
-      id: { in: [...ids] },
-      organizationId,
-      deletedAt: null,
-      status: ContactStatus.ACTIVE,
-    },
-    select: { id: true },
-  });
+  const { data: eligible = [], error: eligibleError } = await supabase
+    .from("Contact")
+    .select("id")
+    .in("id", [...ids])
+    .eq("organizationId", organizationId)
+    .is("deletedAt", null)
+    .eq("status", ContactStatus.ACTIVE);
+  if (eligibleError) {
+    throw new Error(`Failed filtering eligible recipients: ${eligibleError.message}`);
+  }
 
-  return eligible.map((c) => c.id);
+  return eligible.map((c: any) => c.id);
 }

@@ -1,39 +1,147 @@
-import { prisma } from "@/lib/prisma";
-import type { ContactStatus, Prisma } from "@/app/generated/prisma/client";
+/* eslint-disable @typescript-eslint/no-explicit-any */
+import { randomUUID } from "crypto";
+import type { ContactStatus } from "@/app/generated/prisma/client";
+import { ApiError } from "@/lib/api/errors";
+import { getSupabaseAdminClient } from "@/lib/supabase/admin";
 
-export const contactDetailInclude = {
-  listLinks: {
-    include: { list: { select: { id: true, name: true } } },
-  },
-  tagLinks: {
-    include: { tag: { select: { id: true, name: true } } },
-  },
-} satisfies Prisma.ContactInclude;
+export type ContactWithRelations = {
+  id: string;
+  organizationId: string;
+  firstName: string | null;
+  lastName: string | null;
+  email: string | null;
+  phoneRaw: string | null;
+  phoneE164: string;
+  status: ContactStatus;
+  source: string | null;
+  notes: string | null;
+  deletedAt: Date | null;
+  createdAt: Date;
+  updatedAt: Date;
+  listLinks: { list: { id: string; name: string } }[];
+  tagLinks: { tag: { id: string; name: string } }[];
+};
 
-export type ContactWithRelations = Prisma.ContactGetPayload<{
-  include: typeof contactDetailInclude;
-}>;
+type ContactBaseRow = Omit<ContactWithRelations, "listLinks" | "tagLinks">;
+
+async function hydrateContactsWithRelations(
+  contacts: ContactBaseRow[],
+): Promise<ContactWithRelations[]> {
+  if (contacts.length === 0) {
+    return [];
+  }
+  const supabase = getSupabaseAdminClient() as any;
+  const contactIds = contacts.map((c) => c.id);
+
+  const { data: listRows = [], error: listJoinErr } = await supabase
+    .from("ContactOnList")
+    .select("contactId,listId")
+    .in("contactId", contactIds);
+  if (listJoinErr) {
+    throw new Error(`Failed to load contact list links: ${listJoinErr.message}`);
+  }
+
+  const { data: tagRows = [], error: tagJoinErr } = await supabase
+    .from("ContactOnTag")
+    .select("contactId,tagId")
+    .in("contactId", contactIds);
+  if (tagJoinErr) {
+    throw new Error(`Failed to load contact tag links: ${tagJoinErr.message}`);
+  }
+
+  const listIds = [...new Set(listRows.map((r: any) => r.listId).filter(Boolean))];
+  const listsById = new Map<string, { id: string; name: string }>();
+  if (listIds.length > 0) {
+    const { data: lists = [], error: listsErr } = await supabase
+      .from("List")
+      .select("id,name")
+      .in("id", listIds);
+    if (listsErr) {
+      throw new Error(`Failed to load lists: ${listsErr.message}`);
+    }
+    for (const row of lists) {
+      listsById.set(row.id, { id: row.id, name: row.name });
+    }
+  }
+
+  const tagIds = [...new Set(tagRows.map((r: any) => r.tagId).filter(Boolean))];
+  const tagsById = new Map<string, { id: string; name: string }>();
+  if (tagIds.length > 0) {
+    const { data: tags = [], error: tagsErr } = await supabase
+      .from("Tag")
+      .select("id,name")
+      .in("id", tagIds);
+    if (tagsErr) {
+      throw new Error(`Failed to load tags: ${tagsErr.message}`);
+    }
+    for (const row of tags) {
+      tagsById.set(row.id, { id: row.id, name: row.name });
+    }
+  }
+
+  const listLinksByContact = new Map<string, { list: { id: string; name: string } }[]>();
+  for (const r of listRows) {
+    const list = listsById.get(r.listId);
+    if (!list) continue;
+    const cur = listLinksByContact.get(r.contactId) ?? [];
+    cur.push({ list });
+    listLinksByContact.set(r.contactId, cur);
+  }
+
+  const tagLinksByContact = new Map<string, { tag: { id: string; name: string } }[]>();
+  for (const r of tagRows) {
+    const tag = tagsById.get(r.tagId);
+    if (!tag) continue;
+    const cur = tagLinksByContact.get(r.contactId) ?? [];
+    cur.push({ tag });
+    tagLinksByContact.set(r.contactId, cur);
+  }
+
+  return contacts.map((contact) => ({
+    ...contact,
+    listLinks: listLinksByContact.get(contact.id) ?? [],
+    tagLinks: tagLinksByContact.get(contact.id) ?? [],
+  }));
+}
 
 export async function listContactsForOrg(
   organizationId: string,
   opts: { includeArchived: boolean; take: number; cursor?: string },
 ) {
   const { includeArchived, take, cursor } = opts;
-  return prisma.contact.findMany({
-    where: {
-      organizationId,
-      ...(includeArchived ? {} : { deletedAt: null }),
-    },
-    orderBy: { createdAt: "desc" },
-    take: take + 1,
-    ...(cursor
-      ? {
-          skip: 1,
-          cursor: { id: cursor },
-        }
-      : {}),
-    include: contactDetailInclude,
-  });
+  const supabase = getSupabaseAdminClient() as any;
+  let query = supabase
+    .from("Contact")
+    .select(
+      "id,organizationId,firstName,lastName,email,phoneRaw,phoneE164,status,source,notes,deletedAt,createdAt,updatedAt",
+    )
+    .eq("organizationId", organizationId)
+    .order("createdAt", { ascending: false })
+    .limit(take + 1);
+  if (!includeArchived) {
+    query = query.is("deletedAt", null);
+  }
+  if (cursor) {
+    const { data: cursorRow } = await supabase
+      .from("Contact")
+      .select("createdAt")
+      .eq("id", cursor)
+      .maybeSingle();
+    if (cursorRow?.createdAt) {
+      query = query.lt("createdAt", cursorRow.createdAt);
+    }
+  }
+  const { data = [], error } = await query;
+  if (error) {
+    throw new Error(`Failed to list contacts: ${error.message}`);
+  }
+  const rows: ContactBaseRow[] = data.map((row: any) => ({
+    ...row,
+    deletedAt: row.deletedAt ? new Date(row.deletedAt) : null,
+    createdAt: new Date(row.createdAt),
+    updatedAt: new Date(row.updatedAt),
+  }));
+  return hydrateContactsWithRelations(rows);
 }
 
 export async function findContactForOrg(
@@ -41,24 +149,37 @@ export async function findContactForOrg(
   organizationId: string,
   opts?: { includeDeleted?: boolean },
 ) {
-  return prisma.contact.findFirst({
-    where: {
-      id: contactId,
-      organizationId,
-      ...(opts?.includeDeleted ? {} : { deletedAt: null }),
+  const supabase = getSupabaseAdminClient() as any;
+  let query = supabase
+    .from("Contact")
+    .select(
+      "id,organizationId,firstName,lastName,email,phoneRaw,phoneE164,status,source,notes,deletedAt,createdAt,updatedAt",
+    )
+    .eq("id", contactId)
+    .eq("organizationId", organizationId);
+  if (!opts?.includeDeleted) {
+    query = query.is("deletedAt", null);
+  }
+  const { data: row, error } = await query.maybeSingle();
+  if (error || !row) {
+    return null;
+  }
+  const hydrated = await hydrateContactsWithRelations([
+    {
+      ...row,
+      deletedAt: row.deletedAt ? new Date(row.deletedAt) : null,
+      createdAt: new Date(row.createdAt),
+      updatedAt: new Date(row.updatedAt),
     },
-    include: contactDetailInclude,
-  });
+  ]);
+  return hydrated[0] ?? null;
 }
 
 export async function findContactForOrgIncludingArchived(
   contactId: string,
   organizationId: string,
 ) {
-  return prisma.contact.findFirst({
-    where: { id: contactId, organizationId },
-    include: contactDetailInclude,
-  });
+  return findContactForOrg(contactId, organizationId, { includeDeleted: true });
 }
 
 export async function createContactRow(
@@ -74,8 +195,12 @@ export async function createContactRow(
     notes?: string | null;
   },
 ) {
-  return prisma.contact.create({
-    data: {
+  const supabase = getSupabaseAdminClient() as any;
+  const nowIso = new Date().toISOString();
+  const { data: created, error } = await supabase
+    .from("Contact")
+    .insert({
+      id: randomUUID(),
       organizationId,
       firstName: data.firstName ?? null,
       lastName: data.lastName ?? null,
@@ -85,40 +210,94 @@ export async function createContactRow(
       status: data.status ?? "ACTIVE",
       source: data.source ?? null,
       notes: data.notes ?? null,
-    },
-    include: contactDetailInclude,
-  });
+      createdAt: nowIso,
+      updatedAt: nowIso,
+    })
+    .select(
+      "id,organizationId,firstName,lastName,email,phoneRaw,phoneE164,status,source,notes,deletedAt,createdAt,updatedAt",
+    )
+    .single();
+  if (error || !created) {
+    const code = (error as { code?: string } | null)?.code;
+    const msg = error?.message ?? "unknown";
+    if (code === "23505" || msg.includes("duplicate key")) {
+      throw ApiError.conflict(
+        "A contact with this phone number already exists for this organization.",
+      );
+    }
+    throw new Error(`Failed to create contact: ${msg}${code ? ` (${code})` : ""}`);
+  }
+  return {
+    id: created.id,
+    organizationId: created.organizationId,
+    firstName: created.firstName,
+    lastName: created.lastName,
+    email: created.email,
+    phoneRaw: created.phoneRaw,
+    phoneE164: created.phoneE164,
+    status: created.status,
+    source: created.source,
+    notes: created.notes,
+    deletedAt: created.deletedAt ? new Date(created.deletedAt) : null,
+    createdAt: new Date(created.createdAt),
+    updatedAt: new Date(created.updatedAt),
+    listLinks: [],
+    tagLinks: [],
+  };
 }
 
 export async function updateContactRow(
   contactId: string,
   organizationId: string,
-  data: Prisma.ContactUpdateInput,
+  data: Record<string, unknown>,
 ) {
-  const existing = await prisma.contact.findFirst({
-    where: { id: contactId, organizationId },
-    select: { id: true },
-  });
+  const supabase = getSupabaseAdminClient() as any;
+  const { data: existing } = await supabase
+    .from("Contact")
+    .select("id")
+    .eq("id", contactId)
+    .eq("organizationId", organizationId)
+    .maybeSingle();
   if (!existing) {
     return null;
   }
-  return prisma.contact.update({
-    where: { id: contactId },
-    data,
-    include: contactDetailInclude,
-  });
+  const normalizedData = {
+    ...data,
+    ...(data.deletedAt instanceof Date
+      ? { deletedAt: data.deletedAt.toISOString() }
+      : {}),
+  };
+  const { error } = await supabase
+    .from("Contact")
+    .update(normalizedData)
+    .eq("id", contactId)
+    .eq("organizationId", organizationId);
+  if (error) {
+    throw new Error(`Failed to update contact: ${error.message}`);
+  }
+  return findContactForOrgIncludingArchived(contactId, organizationId);
 }
 
 export async function ensureListInOrg(listId: string, organizationId: string) {
-  return prisma.list.findFirst({
-    where: { id: listId, organizationId },
-  });
+  const supabase = getSupabaseAdminClient() as any;
+  const { data } = await supabase
+    .from("List")
+    .select("id,name")
+    .eq("id", listId)
+    .eq("organizationId", organizationId)
+    .maybeSingle();
+  return data ?? null;
 }
 
 export async function ensureTagInOrg(tagId: string, organizationId: string) {
-  return prisma.tag.findFirst({
-    where: { id: tagId, organizationId },
-  });
+  const supabase = getSupabaseAdminClient() as any;
+  const { data } = await supabase
+    .from("Tag")
+    .select("id,name")
+    .eq("id", tagId)
+    .eq("organizationId", organizationId)
+    .maybeSingle();
+  return data ?? null;
 }
 
 export async function addContactToList(
@@ -126,18 +305,18 @@ export async function addContactToList(
   listId: string,
   organizationId: string,
 ) {
-  const contact = await prisma.contact.findFirst({
-    where: { id: contactId, organizationId },
-  });
+  const supabase = getSupabaseAdminClient() as any;
+  const { data: contact } = await supabase
+    .from("Contact")
+    .select("id")
+    .eq("id", contactId)
+    .eq("organizationId", organizationId)
+    .maybeSingle();
   if (!contact) return null;
 
-  await prisma.contactOnList.upsert({
-    where: {
-      contactId_listId: { contactId, listId },
-    },
-    create: { contactId, listId },
-    update: {},
-  });
+  await supabase
+    .from("ContactOnList")
+    .upsert({ contactId, listId }, { onConflict: "contactId,listId" });
 
   return findContactForOrgIncludingArchived(contactId, organizationId);
 }
@@ -147,14 +326,20 @@ export async function removeContactFromList(
   listId: string,
   organizationId: string,
 ) {
-  const contact = await prisma.contact.findFirst({
-    where: { id: contactId, organizationId },
-  });
+  const supabase = getSupabaseAdminClient() as any;
+  const { data: contact } = await supabase
+    .from("Contact")
+    .select("id")
+    .eq("id", contactId)
+    .eq("organizationId", organizationId)
+    .maybeSingle();
   if (!contact) return null;
 
-  await prisma.contactOnList.deleteMany({
-    where: { contactId, listId },
-  });
+  await supabase
+    .from("ContactOnList")
+    .delete()
+    .eq("contactId", contactId)
+    .eq("listId", listId);
 
   return findContactForOrgIncludingArchived(contactId, organizationId);
 }
@@ -164,18 +349,18 @@ export async function addContactToTag(
   tagId: string,
   organizationId: string,
 ) {
-  const contact = await prisma.contact.findFirst({
-    where: { id: contactId, organizationId },
-  });
+  const supabase = getSupabaseAdminClient() as any;
+  const { data: contact } = await supabase
+    .from("Contact")
+    .select("id")
+    .eq("id", contactId)
+    .eq("organizationId", organizationId)
+    .maybeSingle();
   if (!contact) return null;
 
-  await prisma.contactOnTag.upsert({
-    where: {
-      contactId_tagId: { contactId, tagId },
-    },
-    create: { contactId, tagId },
-    update: {},
-  });
+  await supabase
+    .from("ContactOnTag")
+    .upsert({ contactId, tagId }, { onConflict: "contactId,tagId" });
 
   return findContactForOrgIncludingArchived(contactId, organizationId);
 }
@@ -185,14 +370,20 @@ export async function removeContactFromTag(
   tagId: string,
   organizationId: string,
 ) {
-  const contact = await prisma.contact.findFirst({
-    where: { id: contactId, organizationId },
-  });
+  const supabase = getSupabaseAdminClient() as any;
+  const { data: contact } = await supabase
+    .from("Contact")
+    .select("id")
+    .eq("id", contactId)
+    .eq("organizationId", organizationId)
+    .maybeSingle();
   if (!contact) return null;
 
-  await prisma.contactOnTag.deleteMany({
-    where: { contactId, tagId },
-  });
+  await supabase
+    .from("ContactOnTag")
+    .delete()
+    .eq("contactId", contactId)
+    .eq("tagId", tagId);
 
   return findContactForOrgIncludingArchived(contactId, organizationId);
 }

@@ -1,4 +1,5 @@
-import { prisma } from "@/lib/prisma";
+/* eslint-disable @typescript-eslint/no-explicit-any */
+import { getSupabaseAdminClient } from "@/lib/supabase/admin";
 import { tryTwilioEnv, twilioEnvIssues } from "./twilio-env";
 
 export type MessagingReadiness = {
@@ -22,15 +23,18 @@ export async function evaluateMessagingReadiness(
   reasons.push(...twilioEnvIssues());
 
   let hasSender = false;
+  const supabase = getSupabaseAdminClient() as any;
 
   if (opts?.sendingPhoneNumberId?.trim()) {
-    const explicit = await prisma.sendingPhoneNumber.findFirst({
-      where: {
-        id: opts.sendingPhoneNumberId.trim(),
-        organizationId,
-      },
-      select: { e164: true },
-    });
+    const { data: explicit, error } = await supabase
+      .from("SendingPhoneNumber")
+      .select("e164")
+      .eq("id", opts.sendingPhoneNumberId.trim())
+      .eq("organizationId", organizationId)
+      .maybeSingle();
+    if (error) {
+      throw new Error(`Failed to load sending phone number: ${error.message}`);
+    }
     hasSender = Boolean(explicit?.e164?.trim());
     if (!hasSender) {
       reasons.push(
@@ -38,14 +42,27 @@ export async function evaluateMessagingReadiness(
       );
     }
   } else {
-    const profile = await prisma.organizationMessagingProfile.findUnique({
-      where: { organizationId },
-    });
+    const { data: profile, error: profileError } = await supabase
+      .from("OrganizationMessagingProfile")
+      .select("messagingServiceSid")
+      .eq("organizationId", organizationId)
+      .maybeSingle();
+    if (profileError) {
+      throw new Error(
+        `Failed to load messaging profile: ${profileError.message}`,
+      );
+    }
     const messagingServiceSid = profile?.messagingServiceSid?.trim() ?? null;
 
-    const defaultPhone = await prisma.sendingPhoneNumber.findFirst({
-      where: { organizationId, isDefault: true },
-    });
+    const { data: defaultPhone, error: phoneError } = await supabase
+      .from("SendingPhoneNumber")
+      .select("e164")
+      .eq("organizationId", organizationId)
+      .eq("isDefault", true)
+      .maybeSingle();
+    if (phoneError) {
+      throw new Error(`Failed to load default phone number: ${phoneError.message}`);
+    }
 
     hasSender =
       Boolean(messagingServiceSid) || Boolean(defaultPhone?.e164?.trim());

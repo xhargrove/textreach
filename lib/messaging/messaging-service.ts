@@ -1,11 +1,22 @@
-import type { SendingPhoneNumber } from "@/app/generated/prisma/client";
+/* eslint-disable @typescript-eslint/no-explicit-any */
 import { ApiError } from "@/lib/api/errors";
 import { normalizeToE164 } from "@/lib/contacts/phone";
-import { prisma } from "@/lib/prisma";
+import { getSupabaseAdminClient } from "@/lib/supabase/admin";
 import { evaluateMessagingReadiness } from "./messaging-readiness";
 import { getTwilioRestClient } from "./twilio-client";
 
-export function phoneToDto(row: SendingPhoneNumber) {
+type SendingPhoneNumberRow = {
+  id: string;
+  organizationId: string;
+  e164: string;
+  label: string | null;
+  twilioSid: string | null;
+  isDefault: boolean;
+  createdAt: string;
+  updatedAt: string;
+};
+
+export function phoneToDto(row: SendingPhoneNumberRow) {
   return {
     id: row.id,
     organizationId: row.organizationId,
@@ -13,17 +24,23 @@ export function phoneToDto(row: SendingPhoneNumber) {
     label: row.label,
     twilioSid: row.twilioSid,
     isDefault: row.isDefault,
-    createdAt: row.createdAt.toISOString(),
-    updatedAt: row.updatedAt.toISOString(),
+    createdAt: new Date(row.createdAt).toISOString(),
+    updatedAt: new Date(row.updatedAt).toISOString(),
   };
 }
 
 export type SendingPhoneNumberDto = ReturnType<typeof phoneToDto>;
 
 export async function getMessagingProfile(organizationId: string) {
-  const row = await prisma.organizationMessagingProfile.findUnique({
-    where: { organizationId },
-  });
+  const supabase = getSupabaseAdminClient() as any;
+  const { data: row, error } = await supabase
+    .from("OrganizationMessagingProfile")
+    .select("messagingServiceSid")
+    .eq("organizationId", organizationId)
+    .maybeSingle();
+  if (error) {
+    throw new Error(`Failed to load messaging profile: ${error.message}`);
+  }
   return {
     messagingServiceSid: row?.messagingServiceSid ?? null,
   };
@@ -50,16 +67,21 @@ export async function updateMessagingProfile(
     );
   }
 
-  const row = await prisma.organizationMessagingProfile.upsert({
-    where: { organizationId },
-    create: {
-      organizationId,
-      messagingServiceSid: normalized,
-    },
-    update: {
-      messagingServiceSid: normalized,
-    },
-  });
+  const supabase = getSupabaseAdminClient() as any;
+  const { data: row, error } = await supabase
+    .from("OrganizationMessagingProfile")
+    .upsert(
+      {
+        organizationId,
+        messagingServiceSid: normalized,
+      },
+      { onConflict: "organizationId" },
+    )
+    .select("messagingServiceSid")
+    .single();
+  if (error) {
+    throw new Error(`Failed to update messaging profile: ${error.message}`);
+  }
 
   return {
     messagingServiceSid: row.messagingServiceSid,
@@ -67,10 +89,17 @@ export async function updateMessagingProfile(
 }
 
 export async function listSendingPhoneNumbers(organizationId: string) {
-  const rows = await prisma.sendingPhoneNumber.findMany({
-    where: { organizationId },
-    orderBy: { createdAt: "asc" },
-  });
+  const supabase = getSupabaseAdminClient() as any;
+  const { data: rows, error } = await supabase
+    .from("SendingPhoneNumber")
+    .select(
+      "id,organizationId,e164,label,twilioSid,isDefault,createdAt,updatedAt",
+    )
+    .eq("organizationId", organizationId)
+    .order("createdAt", { ascending: true });
+  if (error) {
+    throw new Error(`Failed to list sending phone numbers: ${error.message}`);
+  }
   return rows.map(phoneToDto);
 }
 
@@ -78,9 +107,18 @@ export async function getSendingPhoneNumber(
   organizationId: string,
   phoneNumberId: string,
 ): Promise<SendingPhoneNumberDto | null> {
-  const row = await prisma.sendingPhoneNumber.findFirst({
-    where: { id: phoneNumberId, organizationId },
-  });
+  const supabase = getSupabaseAdminClient() as any;
+  const { data: row, error } = await supabase
+    .from("SendingPhoneNumber")
+    .select(
+      "id,organizationId,e164,label,twilioSid,isDefault,createdAt,updatedAt",
+    )
+    .eq("id", phoneNumberId)
+    .eq("organizationId", organizationId)
+    .maybeSingle();
+  if (error) {
+    throw new Error(`Failed to load sending phone number: ${error.message}`);
+  }
   return row ? phoneToDto(row) : null;
 }
 
@@ -109,29 +147,45 @@ export async function createSendingPhoneNumber(
     }
   }
 
-  const count = await prisma.sendingPhoneNumber.count({
-    where: { organizationId },
-  });
+  const supabase = getSupabaseAdminClient() as any;
+  const { count, error: countError } = await supabase
+    .from("SendingPhoneNumber")
+    .select("id", { count: "exact", head: true })
+    .eq("organizationId", organizationId);
+  if (countError) {
+    throw new Error(`Failed to count sending phone numbers: ${countError.message}`);
+  }
   const isDefault = count === 0 ? true : Boolean(input.isDefault);
 
-  return prisma.$transaction(async (tx) => {
-    if (isDefault) {
-      await tx.sendingPhoneNumber.updateMany({
-        where: { organizationId },
-        data: { isDefault: false },
-      });
+  // `SendingPhoneNumber.e164` is globally unique (inbound routing is by To E.164 alone). Duplicate
+  // e164 across orgs fails with P2002 — see prisma/schema and runApi CONFLICT mapping.
+  if (isDefault) {
+    const { error: clearDefaultError } = await supabase
+      .from("SendingPhoneNumber")
+      .update({ isDefault: false })
+      .eq("organizationId", organizationId);
+    if (clearDefaultError) {
+      throw new Error(`Failed to clear default sender: ${clearDefaultError.message}`);
     }
-    const row = await tx.sendingPhoneNumber.create({
-      data: {
-        organizationId,
-        e164,
-        label: input.label?.trim() || null,
-        twilioSid: input.twilioSid?.trim() || null,
-        isDefault,
-      },
-    });
-    return phoneToDto(row);
-  });
+  }
+
+  const { data: row, error } = await supabase
+    .from("SendingPhoneNumber")
+    .insert({
+      organizationId,
+      e164,
+      label: input.label?.trim() || null,
+      twilioSid: input.twilioSid?.trim() || null,
+      isDefault,
+    })
+    .select(
+      "id,organizationId,e164,label,twilioSid,isDefault,createdAt,updatedAt",
+    )
+    .single();
+  if (error) {
+    throw new Error(`Failed to create sending phone number: ${error.message}`);
+  }
+  return phoneToDto(row);
 }
 
 export async function updateSendingPhoneNumber(
@@ -144,9 +198,16 @@ export async function updateSendingPhoneNumber(
     isDefault?: boolean;
   },
 ) {
-  const existing = await prisma.sendingPhoneNumber.findFirst({
-    where: { id: phoneNumberId, organizationId },
-  });
+  const supabase = getSupabaseAdminClient() as any;
+  const { data: existing, error: existingError } = await supabase
+    .from("SendingPhoneNumber")
+    .select("id,e164")
+    .eq("id", phoneNumberId)
+    .eq("organizationId", organizationId)
+    .maybeSingle();
+  if (existingError) {
+    throw new Error(`Failed to load sending phone number: ${existingError.message}`);
+  }
   if (!existing) {
     throw ApiError.notFound("Phone number not found");
   }
@@ -171,78 +232,121 @@ export async function updateSendingPhoneNumber(
     }
   }
 
-  return prisma.$transaction(async (tx) => {
-    if (input.isDefault === true) {
-      await tx.sendingPhoneNumber.updateMany({
-        where: { organizationId },
-        data: { isDefault: false },
-      });
+  if (input.isDefault === true) {
+    const { error: clearDefaultError } = await supabase
+      .from("SendingPhoneNumber")
+      .update({ isDefault: false })
+      .eq("organizationId", organizationId);
+    if (clearDefaultError) {
+      throw new Error(`Failed to clear default sender: ${clearDefaultError.message}`);
     }
+  }
 
-    await tx.sendingPhoneNumber.update({
-      where: { id: phoneNumberId },
-      data: {
-        ...(input.e164Raw !== undefined ? { e164 } : {}),
-        ...(input.label !== undefined
-          ? { label: input.label?.trim() || null }
-          : {}),
-        ...(input.twilioSid !== undefined
-          ? { twilioSid: input.twilioSid?.trim() || null }
-          : {}),
-        ...(input.isDefault !== undefined ? { isDefault: input.isDefault } : {}),
-      },
-    });
+  const { error: updateError } = await supabase
+    .from("SendingPhoneNumber")
+    .update({
+      ...(input.e164Raw !== undefined ? { e164 } : {}),
+      ...(input.label !== undefined ? { label: input.label?.trim() || null } : {}),
+      ...(input.twilioSid !== undefined
+        ? { twilioSid: input.twilioSid?.trim() || null }
+        : {}),
+      ...(input.isDefault !== undefined ? { isDefault: input.isDefault } : {}),
+    })
+    .eq("id", phoneNumberId);
+  if (updateError) {
+    throw new Error(`Failed to update sending phone number: ${updateError.message}`);
+  }
 
-    const defaultCount = await tx.sendingPhoneNumber.count({
-      where: { organizationId, isDefault: true },
-    });
-    if (defaultCount === 0) {
-      const first = await tx.sendingPhoneNumber.findFirst({
-        where: { organizationId },
-        orderBy: { createdAt: "asc" },
-      });
-      if (first) {
-        await tx.sendingPhoneNumber.update({
-          where: { id: first.id },
-          data: { isDefault: true },
-        });
+  const { count: defaultCount, error: defaultCountError } = await supabase
+    .from("SendingPhoneNumber")
+    .select("id", { count: "exact", head: true })
+    .eq("organizationId", organizationId)
+    .eq("isDefault", true);
+  if (defaultCountError) {
+    throw new Error(`Failed to count default senders: ${defaultCountError.message}`);
+  }
+  if ((defaultCount ?? 0) === 0) {
+    const { data: first, error: firstError } = await supabase
+      .from("SendingPhoneNumber")
+      .select("id")
+      .eq("organizationId", organizationId)
+      .order("createdAt", { ascending: true })
+      .limit(1)
+      .maybeSingle();
+    if (firstError) {
+      throw new Error(`Failed to load fallback sender: ${firstError.message}`);
+    }
+    if (first) {
+      const { error: setFallbackError } = await supabase
+        .from("SendingPhoneNumber")
+        .update({ isDefault: true })
+        .eq("id", first.id);
+      if (setFallbackError) {
+        throw new Error(`Failed to set fallback sender: ${setFallbackError.message}`);
       }
     }
+  }
 
-    const row = await tx.sendingPhoneNumber.findUniqueOrThrow({
-      where: { id: phoneNumberId },
-    });
-    return phoneToDto(row);
-  });
+  const { data: row, error: rowError } = await supabase
+    .from("SendingPhoneNumber")
+    .select(
+      "id,organizationId,e164,label,twilioSid,isDefault,createdAt,updatedAt",
+    )
+    .eq("id", phoneNumberId)
+    .maybeSingle();
+  if (rowError || !row) {
+    throw new Error(`Failed to load updated sender: ${rowError?.message ?? "missing"}`);
+  }
+  return phoneToDto(row);
 }
 
 export async function deleteSendingPhoneNumber(
   organizationId: string,
   phoneNumberId: string,
 ) {
-  const existing = await prisma.sendingPhoneNumber.findFirst({
-    where: { id: phoneNumberId, organizationId },
-  });
+  const supabase = getSupabaseAdminClient() as any;
+  const { data: existing, error: existingError } = await supabase
+    .from("SendingPhoneNumber")
+    .select("id,isDefault")
+    .eq("id", phoneNumberId)
+    .eq("organizationId", organizationId)
+    .maybeSingle();
+  if (existingError) {
+    throw new Error(`Failed to load sender for deletion: ${existingError.message}`);
+  }
   if (!existing) {
     throw ApiError.notFound("Phone number not found");
   }
 
   const wasDefault = existing.isDefault;
 
-  await prisma.sendingPhoneNumber.delete({
-    where: { id: phoneNumberId },
-  });
+  const { error: deleteError } = await supabase
+    .from("SendingPhoneNumber")
+    .delete()
+    .eq("id", phoneNumberId);
+  if (deleteError) {
+    throw new Error(`Failed to delete sender: ${deleteError.message}`);
+  }
 
   if (wasDefault) {
-    const next = await prisma.sendingPhoneNumber.findFirst({
-      where: { organizationId },
-      orderBy: { createdAt: "asc" },
-    });
+    const { data: next, error: nextError } = await supabase
+      .from("SendingPhoneNumber")
+      .select("id")
+      .eq("organizationId", organizationId)
+      .order("createdAt", { ascending: true })
+      .limit(1)
+      .maybeSingle();
+    if (nextError) {
+      throw new Error(`Failed to find replacement default sender: ${nextError.message}`);
+    }
     if (next) {
-      await prisma.sendingPhoneNumber.update({
-        where: { id: next.id },
-        data: { isDefault: true },
-      });
+      const { error: updateError } = await supabase
+        .from("SendingPhoneNumber")
+        .update({ isDefault: true })
+        .eq("id", next.id);
+      if (updateError) {
+        throw new Error(`Failed to set replacement default sender: ${updateError.message}`);
+      }
     }
   }
 }
@@ -289,40 +393,59 @@ export async function sendOrgOutboundSms(
     );
   }
 
+  const supabase = getSupabaseAdminClient() as any;
+
   const explicitPhone =
     input.sendingPhoneNumberId?.trim() != null &&
     input.sendingPhoneNumberId.trim() !== ""
-      ? await prisma.sendingPhoneNumber.findFirst({
-          where: {
-            id: input.sendingPhoneNumberId.trim(),
-            organizationId,
-          },
-        })
+      ? await supabase
+          .from("SendingPhoneNumber")
+          .select("e164")
+          .eq("id", input.sendingPhoneNumberId.trim())
+          .eq("organizationId", organizationId)
+          .maybeSingle()
       : null;
+  const explicitPhoneData = explicitPhone?.data ?? null;
+  const explicitPhoneError = explicitPhone?.error ?? null;
+  if (explicitPhoneError) {
+    throw new Error(`Failed to load explicit sender: ${explicitPhoneError.message}`);
+  }
 
-  if (input.sendingPhoneNumberId?.trim() && !explicitPhone) {
+  if (input.sendingPhoneNumberId?.trim() && !explicitPhoneData) {
     throw ApiError.notFound("Sending phone number not found");
   }
 
-  const profile = await prisma.organizationMessagingProfile.findUnique({
-    where: { organizationId },
-  });
+  const { data: profile, error: profileError } = await supabase
+    .from("OrganizationMessagingProfile")
+    .select("messagingServiceSid")
+    .eq("organizationId", organizationId)
+    .maybeSingle();
+  if (profileError) {
+    throw new Error(`Failed to load messaging profile: ${profileError.message}`);
+  }
   const messagingServiceSid = profile?.messagingServiceSid?.trim();
 
-  const defaultPhone = await prisma.sendingPhoneNumber.findFirst({
-    where: { organizationId, isDefault: true },
-  });
+  const { data: defaultPhone, error: defaultPhoneError } = await supabase
+    .from("SendingPhoneNumber")
+    .select("e164")
+    .eq("organizationId", organizationId)
+    .eq("isDefault", true)
+    .maybeSingle();
+  if (defaultPhoneError) {
+    throw new Error(`Failed to load default sender: ${defaultPhoneError.message}`);
+  }
 
   const client = getTwilioRestClient();
 
   try {
-    if (explicitPhone?.e164) {
+    if (explicitPhoneData?.e164) {
       const msg = await client.messages.create({
         body: input.body,
         to,
-        from: explicitPhone.e164,
+        from: explicitPhoneData.e164,
       });
-      const from = typeof msg.from === "string" ? msg.from : explicitPhone.e164;
+      const from =
+        typeof msg.from === "string" ? msg.from : explicitPhoneData.e164;
       return { messageSid: msg.sid, fromE164: from };
     }
 

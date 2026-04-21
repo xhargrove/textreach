@@ -1,15 +1,16 @@
+/* eslint-disable @typescript-eslint/no-explicit-any */
 import { ApiError } from "@/lib/api/errors";
-import { prisma } from "@/lib/prisma";
+import { getSupabaseAdminClient } from "@/lib/supabase/admin";
 import {
-  contactDetailInclude,
   type ContactWithRelations,
+  findContactForOrgIncludingArchived,
 } from "@/lib/contacts/contact-repository";
 import { toContactDto } from "@/lib/contacts/contact-service";
 import {
   segmentDefinitionSchema,
+  type SegmentClause,
   type SegmentDefinitionV1,
 } from "./definition-schema";
-import { definitionToContactWhere } from "./segment-evaluator";
 
 export function parseSegmentDefinition(raw: unknown): SegmentDefinitionV1 {
   return segmentDefinitionSchema.parse(raw);
@@ -19,21 +20,26 @@ export async function validateSegmentReferences(
   organizationId: string,
   definition: SegmentDefinitionV1,
 ) {
+  const supabase = getSupabaseAdminClient() as any;
   for (const c of definition.clauses) {
     if (c.type === "hasTagId") {
-      const t = await prisma.tag.findFirst({
-        where: { id: c.tagId, organizationId },
-        select: { id: true },
-      });
+      const { data: t } = await supabase
+        .from("Tag")
+        .select("id")
+        .eq("id", c.tagId)
+        .eq("organizationId", organizationId)
+        .maybeSingle();
       if (!t) {
         throw ApiError.badRequest(`Unknown tag for this organization: ${c.tagId}`);
       }
     }
     if (c.type === "inListId") {
-      const l = await prisma.list.findFirst({
-        where: { id: c.listId, organizationId },
-        select: { id: true },
-      });
+      const { data: l } = await supabase
+        .from("List")
+        .select("id")
+        .eq("id", c.listId)
+        .eq("organizationId", organizationId)
+        .maybeSingle();
       if (!l) {
         throw ApiError.badRequest(`Unknown list for this organization: ${c.listId}`);
       }
@@ -42,22 +48,38 @@ export async function validateSegmentReferences(
 }
 
 export async function listSegments(organizationId: string) {
-  return prisma.segment.findMany({
-    where: { organizationId },
-    orderBy: { name: "asc" },
-    select: {
-      id: true,
-      name: true,
-      createdAt: true,
-      updatedAt: true,
-    },
-  });
+  const supabase = getSupabaseAdminClient() as any;
+  const { data = [], error } = await supabase
+    .from("Segment")
+    .select("id,name,createdAt,updatedAt")
+    .eq("organizationId", organizationId)
+    .order("name", { ascending: true });
+  if (error) {
+    throw new Error(`Failed to list segments: ${error.message}`);
+  }
+  return data.map((r: any) => ({
+    ...r,
+    createdAt: new Date(r.createdAt),
+    updatedAt: new Date(r.updatedAt),
+  }));
 }
 
 export async function getSegment(organizationId: string, segmentId: string) {
-  return prisma.segment.findFirst({
-    where: { id: segmentId, organizationId },
-  });
+  const supabase = getSupabaseAdminClient() as any;
+  const { data, error } = await supabase
+    .from("Segment")
+    .select("id,organizationId,name,definition,createdAt,updatedAt")
+    .eq("id", segmentId)
+    .eq("organizationId", organizationId)
+    .maybeSingle();
+  if (error || !data) {
+    return null;
+  }
+  return {
+    ...data,
+    createdAt: new Date(data.createdAt),
+    updatedAt: new Date(data.updatedAt),
+  };
 }
 
 export async function createSegment(
@@ -65,13 +87,24 @@ export async function createSegment(
   input: { name: string; definition: SegmentDefinitionV1 },
 ) {
   await validateSegmentReferences(organizationId, input.definition);
-  return prisma.segment.create({
-    data: {
+  const supabase = getSupabaseAdminClient() as any;
+  const { data, error } = await supabase
+    .from("Segment")
+    .insert({
       organizationId,
       name: input.name,
-      definition: input.definition as object,
-    },
-  });
+      definition: input.definition,
+    })
+    .select("id,organizationId,name,definition,createdAt,updatedAt")
+    .single();
+  if (error || !data) {
+    throw new Error(`Failed to create segment: ${error?.message ?? "unknown"}`);
+  }
+  return {
+    ...data,
+    createdAt: new Date(data.createdAt),
+    updatedAt: new Date(data.updatedAt),
+  };
 }
 
 export async function updateSegment(
@@ -86,15 +119,24 @@ export async function updateSegment(
   if (input.definition) {
     await validateSegmentReferences(organizationId, input.definition);
   }
-  return prisma.segment.update({
-    where: { id: segmentId },
-    data: {
+  const supabase = getSupabaseAdminClient() as any;
+  const { data, error } = await supabase
+    .from("Segment")
+    .update({
       ...(input.name !== undefined ? { name: input.name } : {}),
-      ...(input.definition !== undefined
-        ? { definition: input.definition as object }
-        : {}),
-    },
-  });
+      ...(input.definition !== undefined ? { definition: input.definition } : {}),
+    })
+    .eq("id", segmentId)
+    .select("id,organizationId,name,definition,createdAt,updatedAt")
+    .single();
+  if (error || !data) {
+    throw new Error(`Failed to update segment: ${error?.message ?? "unknown"}`);
+  }
+  return {
+    ...data,
+    createdAt: new Date(data.createdAt),
+    updatedAt: new Date(data.updatedAt),
+  };
 }
 
 export async function deleteSegment(organizationId: string, segmentId: string) {
@@ -102,7 +144,71 @@ export async function deleteSegment(organizationId: string, segmentId: string) {
   if (!existing) {
     throw ApiError.notFound("Segment not found");
   }
-  await prisma.segment.delete({ where: { id: segmentId } });
+  const supabase = getSupabaseAdminClient() as any;
+  const { error } = await supabase.from("Segment").delete().eq("id", segmentId);
+  if (error) {
+    throw new Error(`Failed to delete segment: ${error.message}`);
+  }
+}
+
+async function fetchCandidateContacts(organizationId: string) {
+  const supabase = getSupabaseAdminClient() as any;
+  const { data = [], error } = await supabase
+    .from("Contact")
+    .select(
+      "id,organizationId,firstName,lastName,email,phoneRaw,phoneE164,status,source,notes,deletedAt,createdAt,updatedAt",
+    )
+    .eq("organizationId", organizationId)
+    .is("deletedAt", null);
+  if (error) {
+    throw new Error(`Failed to query contacts for segment: ${error.message}`);
+  }
+  const contacts: ContactWithRelations[] = [];
+  for (const row of data as any[]) {
+    const hydrated = await findContactForOrgIncludingArchived(row.id, organizationId);
+    if (hydrated && hydrated.deletedAt == null) {
+      contacts.push(hydrated);
+    }
+  }
+  return contacts;
+}
+
+function matchesClause(contact: ContactWithRelations, clause: SegmentClause): boolean {
+  switch (clause.type) {
+    case "tagNameContains":
+      return contact.tagLinks.some((t) =>
+        t.tag.name.toLowerCase().includes(clause.value.toLowerCase()),
+      );
+    case "hasTagId":
+      return contact.tagLinks.some((t) => t.tag.id === clause.tagId);
+    case "inListId":
+      return contact.listLinks.some((l) => l.list.id === clause.listId);
+    case "contactStatus":
+      return contact.status === clause.status;
+    case "subscribed":
+      return clause.value ? contact.status === "ACTIVE" : contact.status === "UNSUBSCRIBED";
+    case "createdAt": {
+      const created = contact.createdAt.getTime();
+      const gte = clause.gte ? new Date(clause.gte).getTime() : null;
+      const lte = clause.lte ? new Date(clause.lte).getTime() : null;
+      return (gte == null || created >= gte) && (lte == null || created <= lte);
+    }
+    default:
+      return false;
+  }
+}
+
+export async function resolveSegmentContacts(
+  organizationId: string,
+  definition: SegmentDefinitionV1,
+) {
+  const candidates = await fetchCandidateContacts(organizationId);
+  if (definition.clauses.length === 0) {
+    return [] as ContactWithRelations[];
+  }
+  return candidates.filter((contact) =>
+    definition.clauses.every((clause) => matchesClause(contact, clause)),
+  );
 }
 
 export async function countSegmentMembers(
@@ -114,8 +220,8 @@ export async function countSegmentMembers(
     throw ApiError.notFound("Segment not found");
   }
   const definition = parseSegmentDefinition(seg.definition);
-  const where = definitionToContactWhere(organizationId, definition);
-  return prisma.contact.count({ where });
+  const matches = await resolveSegmentContacts(organizationId, definition);
+  return matches.length;
 }
 
 export async function listSegmentMembers(
@@ -128,17 +234,15 @@ export async function listSegmentMembers(
     throw ApiError.notFound("Segment not found");
   }
   const definition = parseSegmentDefinition(seg.definition);
-  const where = definitionToContactWhere(organizationId, definition);
+  const matches = await resolveSegmentContacts(organizationId, definition);
+  const sorted = matches.sort(
+    (a, b) => b.createdAt.getTime() - a.createdAt.getTime(),
+  );
   const take = opts.take;
-  const rows = await prisma.contact.findMany({
-    where,
-    orderBy: { createdAt: "desc" },
-    take: take + 1,
-    ...(opts.cursor
-      ? { skip: 1, cursor: { id: opts.cursor } }
-      : {}),
-    include: contactDetailInclude,
-  });
+  const start = opts.cursor
+    ? Math.max(0, sorted.findIndex((c) => c.id === opts.cursor) + 1)
+    : 0;
+  const rows = sorted.slice(start, start + take + 1);
 
   let nextCursor: string | null = null;
   let page = rows;
@@ -148,7 +252,7 @@ export async function listSegmentMembers(
   }
 
   return {
-    contacts: page.map((c: ContactWithRelations) => toContactDto(c)),
+    contacts: page.map((c) => toContactDto(c)),
     nextCursor,
   };
 }

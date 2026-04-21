@@ -1,19 +1,18 @@
+/* eslint-disable @typescript-eslint/no-explicit-any */
 /**
- * Canonical campaign outbound execution (single HTTP request, no job queue).
- *
- * Repo inspection: no Bull/queue workers, no shared idempotency middleware, no separate
- * event bus. Audit trail = CampaignStatusTransition + CampaignMessage rows only.
- * Twilio entrypoint = sendOrgOutboundSms (lib/messaging/messaging-service).
+ * Campaign launch: atomic DRAFT→SENDING claim, PENDING CampaignMessage rows, and a
+ * PENDING CampaignSendJob. Actual Twilio sends run in the worker (`campaign-send-job-service`)
+ * which calls `executeCampaignTwilioSendPhase` → `sendCampaignRecipientOutboundIfPending`.
  */
 
-import type { CampaignMessage } from "@/app/generated/prisma/client";
 import {
   CampaignMessageStatus,
+  CampaignSendJobStatus,
   CampaignStatus,
 } from "@/app/generated/prisma/enums";
 import { ApiError } from "@/lib/api/errors";
-import { prisma } from "@/lib/prisma";
-import { sendOrgOutboundSms } from "@/lib/messaging/messaging-service";
+import { getSupabaseAdminClient } from "@/lib/supabase/admin";
+import { sendCampaignRecipientOutboundIfPending } from "@/lib/campaigns/campaign-recipient-send";
 
 export type LaunchClaimTerminal =
   | "ALREADY_SENT"
@@ -21,39 +20,13 @@ export type LaunchClaimTerminal =
   | "IN_PROGRESS";
 
 export type LaunchClaimResult =
-  | { ok: true; messageRows: CampaignMessage[]; launchedAt: Date }
+  | {
+      ok: true;
+      messageRows: { id: string; contactId: string; status: string }[];
+      launchedAt: Date;
+      sendJobId: string;
+    }
   | { ok: false; terminal: LaunchClaimTerminal };
-
-/**
- * Human- and log-friendly error string for a failed per-recipient send.
- */
-export function formatOutboundSendFailure(e: unknown): string {
-  if (e instanceof ApiError) {
-    return `[${e.code}] ${e.message}`;
-  }
-  if (typeof e === "object" && e !== null && "status" in e) {
-    const st = e as {
-      status?: number;
-      code?: number | string;
-      message?: string;
-    };
-    const code =
-      st.code != null
-        ? String(st.code)
-        : st.status != null
-          ? `HTTP_${st.status}`
-          : "UNKNOWN";
-    const msg =
-      typeof st.message === "string" && st.message.length > 0
-        ? st.message
-        : "Twilio request failed";
-    return `[TWILIO_${code}] ${msg}`;
-  }
-  if (e instanceof Error) {
-    return `[ERROR] ${e.message}`;
-  }
-  return "[ERROR] Send failed";
-}
 
 /**
  * Moves SENDING → FAILED when the send phase aborts unexpectedly (DB/Twilio outage mid-loop).
@@ -64,29 +37,26 @@ export async function abortCampaignLaunchAsFailed(
   lastError: string,
   transitionReason: string,
 ): Promise<void> {
-  await prisma.$transaction(async (tx) => {
-    const updated = await tx.campaign.updateMany({
-      where: {
-        id: campaignId,
-        status: CampaignStatus.SENDING,
-      },
-      data: {
-        status: CampaignStatus.FAILED,
-        lastError,
-        completedAt: new Date(),
-      },
-    });
-    if (updated.count === 0) {
-      return;
-    }
-    await tx.campaignStatusTransition.create({
-      data: {
-        campaignId,
-        fromStatus: CampaignStatus.SENDING,
-        toStatus: CampaignStatus.FAILED,
-        reason: transitionReason,
-      },
-    });
+  const supabase = getSupabaseAdminClient() as any;
+  const now = new Date().toISOString();
+  const { data: updatedRows } = await supabase
+    .from("Campaign")
+    .update({
+      status: CampaignStatus.FAILED,
+      lastError,
+      completedAt: now,
+    })
+    .eq("id", campaignId)
+    .eq("status", CampaignStatus.SENDING)
+    .select("id");
+  if (!updatedRows || updatedRows.length === 0) {
+    return;
+  }
+  await supabase.from("CampaignStatusTransition").insert({
+    campaignId,
+    fromStatus: CampaignStatus.SENDING,
+    toStatus: CampaignStatus.FAILED,
+    reason: transitionReason,
   });
 }
 
@@ -102,76 +72,93 @@ export async function claimCampaignLaunchAndCreateOutboundRecords(input: {
 }): Promise<LaunchClaimResult> {
   const { organizationId, campaignId, contactIds, launchedAt } = input;
 
-  return prisma.$transaction(async (tx) => {
-    const swap = await tx.campaign.updateMany({
-      where: {
-        id: campaignId,
-        organizationId,
-        status: CampaignStatus.DRAFT,
-      },
-      data: {
-        status: CampaignStatus.SENDING,
-        launchedAt,
-        lastError: null,
-      },
-    });
+  const supabase = getSupabaseAdminClient() as any;
+  const { data: swapped, error: swapError } = await supabase
+    .from("Campaign")
+    .update({
+      status: CampaignStatus.SENDING,
+      launchedAt: launchedAt.toISOString(),
+      lastError: null,
+    })
+    .eq("id", campaignId)
+    .eq("organizationId", organizationId)
+    .eq("status", CampaignStatus.DRAFT)
+    .select("id");
+  if (swapError) {
+    throw new Error(`Failed to claim campaign launch: ${swapError.message}`);
+  }
 
-    if (swap.count === 0) {
-      const cur = await tx.campaign.findFirst({
-        where: { id: campaignId, organizationId },
-        select: { status: true },
-      });
-      if (!cur) {
-        throw ApiError.notFound("Campaign not found");
-      }
-      switch (cur.status) {
-        case CampaignStatus.SENT:
-          return { ok: false, terminal: "ALREADY_SENT" };
-        case CampaignStatus.FAILED:
-          return { ok: false, terminal: "ALREADY_FAILED" };
-        case CampaignStatus.SENDING:
-          return { ok: false, terminal: "IN_PROGRESS" };
-        default:
-          throw ApiError.conflict(
-            `Campaign cannot be launched in status ${cur.status}.`,
-          );
-      }
+  if (!swapped || swapped.length === 0) {
+    const { data: cur } = await supabase
+      .from("Campaign")
+      .select("status")
+      .eq("id", campaignId)
+      .eq("organizationId", organizationId)
+      .maybeSingle();
+    if (!cur) {
+      throw ApiError.notFound("Campaign not found");
     }
-
-    await tx.campaignStatusTransition.create({
-      data: {
-        campaignId,
-        fromStatus: CampaignStatus.DRAFT,
-        toStatus: CampaignStatus.SENDING,
-        reason: "launch_started",
-      },
-    });
-
-    const messageRows: CampaignMessage[] = [];
-    for (const contactId of contactIds) {
-      messageRows.push(
-        await tx.campaignMessage.create({
-          data: {
-            campaignId,
-            contactId,
-            status: CampaignMessageStatus.PENDING,
-          },
-        }),
-      );
+    switch (cur.status) {
+      case CampaignStatus.SENT:
+        return { ok: false, terminal: "ALREADY_SENT" };
+      case CampaignStatus.FAILED:
+        return { ok: false, terminal: "ALREADY_FAILED" };
+      case CampaignStatus.SENDING:
+        return { ok: false, terminal: "IN_PROGRESS" };
+      default:
+        throw ApiError.conflict(`Campaign cannot be launched in status ${cur.status}.`);
     }
+  }
 
-    return { ok: true, messageRows, launchedAt };
+  await supabase.from("CampaignStatusTransition").insert({
+    campaignId,
+    fromStatus: CampaignStatus.DRAFT,
+    toStatus: CampaignStatus.SENDING,
+    reason: "launch_started",
   });
+
+  const messageRows: { id: string; contactId: string; status: string }[] = [];
+  for (const contactId of contactIds) {
+    const { data: msg, error } = await supabase
+      .from("CampaignMessage")
+      .insert({
+        campaignId,
+        contactId,
+        status: CampaignMessageStatus.PENDING,
+      })
+      .select("id,contactId,status")
+      .single();
+    if (error || !msg) {
+      throw new Error(`Failed creating campaign message: ${error?.message ?? "unknown"}`);
+    }
+    messageRows.push(msg);
+  }
+
+  const { data: job, error: jobError } = await supabase
+    .from("CampaignSendJob")
+    .insert({
+      organizationId,
+      campaignId,
+      status: CampaignSendJobStatus.PENDING,
+    })
+    .select("id")
+    .single();
+  if (jobError || !job) {
+    throw new Error(`Failed creating campaign send job: ${jobError?.message ?? "unknown"}`);
+  }
+
+  return { ok: true, messageRows, launchedAt, sendJobId: job.id };
 }
 
 /**
- * Per-recipient Twilio sends + row updates. Uses only sendOrgOutboundSms (canonical path).
+ * Per-recipient Twilio sends via {@link sendCampaignRecipientOutboundIfPending} (canonical,
+ * idempotent per row). Invoked from the campaign send job worker only — not from the launch HTTP handler.
  */
 export async function executeCampaignTwilioSendPhase(input: {
   organizationId: string;
   body: string;
   sendingPhoneNumberId: string | null;
-  messageRows: Pick<CampaignMessage, "id" | "contactId">[];
+  messageRows: { id: string; contactId: string; status: string }[];
   phoneByContactId: Map<string, string>;
 }): Promise<{ failedCount: number }> {
   const {
@@ -186,41 +173,15 @@ export async function executeCampaignTwilioSendPhase(input: {
 
   for (const row of messageRows) {
     const phone = phoneByContactId.get(row.contactId);
-    if (!phone) {
+    const outcome = await sendCampaignRecipientOutboundIfPending({
+      organizationId,
+      campaignMessageRow: row,
+      phoneE164: phone,
+      body,
+      sendingPhoneNumberId,
+    });
+    if (outcome === "failed") {
       failedCount += 1;
-      await prisma.campaignMessage.update({
-        where: { id: row.id },
-        data: {
-          status: CampaignMessageStatus.FAILED,
-          error:
-            "[CONTACT_MISSING] Contact not found for organization or ineligible at send time.",
-        },
-      });
-      continue;
-    }
-
-    try {
-      const { messageSid } = await sendOrgOutboundSms(organizationId, {
-        toE164: phone,
-        body,
-        sendingPhoneNumberId,
-      });
-      await prisma.campaignMessage.update({
-        where: { id: row.id },
-        data: {
-          status: CampaignMessageStatus.SENT,
-          twilioMessageSid: messageSid,
-        },
-      });
-    } catch (e) {
-      failedCount += 1;
-      await prisma.campaignMessage.update({
-        where: { id: row.id },
-        data: {
-          status: CampaignMessageStatus.FAILED,
-          error: formatOutboundSendFailure(e),
-        },
-      });
     }
   }
 
@@ -238,47 +199,36 @@ export async function finalizeCampaignLaunchSuccess(input: {
 }): Promise<{ finalized: boolean }> {
   const { campaignId, completedAt } = input;
 
-  return prisma.$transaction(async (tx) => {
-    const failedCount = await tx.campaignMessage.count({
-      where: {
-        campaignId,
-        status: CampaignMessageStatus.FAILED,
-      },
-    });
+  const supabase = getSupabaseAdminClient() as any;
+  const { count: failedCount = 0 } = await supabase
+    .from("CampaignMessage")
+    .select("id", { count: "exact", head: true })
+    .eq("campaignId", campaignId)
+    .eq("status", CampaignMessageStatus.FAILED);
 
-    const updated = await tx.campaign.updateMany({
-      where: {
-        id: campaignId,
-        status: CampaignStatus.SENDING,
-      },
-      data: {
-        status: CampaignStatus.SENT,
-        completedAt,
-        lastError:
-          failedCount > 0
-            ? `${failedCount} message(s) failed; see per-recipient errors.`
-            : null,
-      },
-    });
-
-    if (updated.count === 0) {
-      return { finalized: false };
-    }
-
-    await tx.campaignStatusTransition.create({
-      data: {
-        campaignId,
-        fromStatus: CampaignStatus.SENDING,
-        toStatus: CampaignStatus.SENT,
-        reason:
-          failedCount > 0
-            ? `completed_with_failures:${failedCount}`
-            : "completed",
-      },
-    });
-
-    return { finalized: true };
+  const { data: updated } = await supabase
+    .from("Campaign")
+    .update({
+      status: CampaignStatus.SENT,
+      completedAt: completedAt.toISOString(),
+      lastError:
+        failedCount > 0
+          ? `${failedCount} message(s) failed; see per-recipient errors.`
+          : null,
+    })
+    .eq("id", campaignId)
+    .eq("status", CampaignStatus.SENDING)
+    .select("id");
+  if (!updated || updated.length === 0) {
+    return { finalized: false };
+  }
+  await supabase.from("CampaignStatusTransition").insert({
+    campaignId,
+    fromStatus: CampaignStatus.SENDING,
+    toStatus: CampaignStatus.SENT,
+    reason: failedCount > 0 ? `completed_with_failures:${failedCount}` : "completed",
   });
+  return { finalized: true };
 }
 
 /**
@@ -297,10 +247,13 @@ export async function reconcileStuckCampaignLaunch(
     }
   | { ok: false; code: "NOT_FOUND" | "PENDING_REMAIN"; message: string }
 > {
-  const campaign = await prisma.campaign.findFirst({
-    where: { id: campaignId, organizationId },
-    select: { status: true },
-  });
+  const supabase = getSupabaseAdminClient() as any;
+  const { data: campaign } = await supabase
+    .from("Campaign")
+    .select("status")
+    .eq("id", campaignId)
+    .eq("organizationId", organizationId)
+    .maybeSingle();
   if (!campaign) {
     return {
       ok: false,
@@ -316,9 +269,11 @@ export async function reconcileStuckCampaignLaunch(
     };
   }
 
-  const pending = await prisma.campaignMessage.count({
-    where: { campaignId, status: CampaignMessageStatus.PENDING },
-  });
+  const { count: pending = 0 } = await supabase
+    .from("CampaignMessage")
+    .select("id", { count: "exact", head: true })
+    .eq("campaignId", campaignId)
+    .eq("status", CampaignMessageStatus.PENDING);
   if (pending > 0) {
     return {
       ok: false,

@@ -1,5 +1,15 @@
 This is a [Next.js](https://nextjs.org) project bootstrapped with [`create-next-app`](https://nextjs.org/docs/app/api-reference/cli/create-next-app).
 
+## TextReach (this repo)
+
+Multi-tenant SMS workspace: **contacts**, **CSV import**, **campaigns** (queue-backed outbound sends), **inbox** (Twilio inbound), org-scoped APIs under `/api/organizations/:organizationId/…`.
+
+- **Auth**: Supabase Auth is wired. Use `/auth/sign-up` to create a user + first org and `/auth/sign-in` for existing users. Org APIs still enforce membership via `requireOrganizationMember`.
+- **Campaign sends**: Launch creates a `CampaignSendJob`; the launch route schedules processing with Next.js `after()`. Optional: `POST /api/worker/campaign-send-jobs` + `CAMPAIGN_SEND_WORKER_SECRET` for cron or extra throughput.
+- **Twilio**: Set account/token, webhook base URL for signature validation, and configure the inbound webhook URL documented in `.env.example`.
+
+Copy `.env.example` to `.env` (set Supabase URL, publishable key, and service role key), apply the SQL schema in `supabase/sql/textreach_public_schema.sql` to your Supabase project (SQL Editor), then `npm run dev`. Create an account at `/auth/sign-up`, then navigate to `/dashboard/<organizationId>/contacts`.
+
 ## Getting Started
 
 First, run the development server:

@@ -2,6 +2,7 @@
 
 import Link from "next/link";
 import { useCallback, useState } from "react";
+import { zPaginatedCampaigns } from "@/lib/api/org-api-schemas";
 import { orgApiJson } from "@/lib/api/org-client";
 import type { CampaignSummaryDto } from "@/lib/campaigns/types";
 import {
@@ -65,10 +66,7 @@ export function CampaignsListClient({ organizationId, initial }: Props) {
       const qs = new URLSearchParams();
       qs.set("limit", "50");
       if (opts.cursor) qs.set("cursor", opts.cursor);
-      const res = await orgApiJson<{
-        campaigns: CampaignSummaryDto[];
-        nextCursor?: string;
-      }>(`${basePath}?${qs}`);
+      const res = await orgApiJson(`${basePath}?${qs}`, zPaginatedCampaigns);
       setLoading(false);
       if (!res.ok) {
         setError(`${res.error.code}: ${res.error.message}`);

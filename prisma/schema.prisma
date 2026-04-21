@@ -21,12 +21,14 @@ enum ContactStatus {
 }
 
 model User {
-  id          String       @id @default(cuid())
-  email       String?      @unique
-  name        String?
-  createdAt   DateTime     @default(now())
-  updatedAt   DateTime     @updatedAt
-  memberships Membership[]
+  id             String       @id @default(cuid())
+  supabaseAuthUserId String?  @unique
+  email          String?      @unique
+  passwordHash String?
+  name           String?
+  createdAt      DateTime     @default(now())
+  updatedAt      DateTime     @updatedAt
+  memberships    Membership[]
 }
 
 enum CampaignStatus {
@@ -40,6 +42,15 @@ enum CampaignMessageStatus {
   PENDING
   SENT
   FAILED
+}
+
+/// DB-backed outbound send work for a campaign (queue worker processes PENDING → RUNNING → terminal).
+enum CampaignSendJobStatus {
+  PENDING
+  RUNNING
+  COMPLETED
+  FAILED
+  CANCELED
 }
 
 enum SmsMessageDirection {
@@ -59,6 +70,7 @@ model Organization {
   tags                Tag[]
   segments            Segment[]
   campaigns           Campaign[]
+  campaignSendJobs    CampaignSendJob[]
   smsConversations    SmsConversation[]
   messagingProfile    OrganizationMessagingProfile?
   sendingPhoneNumbers SendingPhoneNumber[]
@@ -178,9 +190,9 @@ model SendingPhoneNumber {
   campaigns             Campaign[]
   inboundSmsConversations SmsConversation[] @relation("InboundSmsReceivingNumber")
 
-  @@unique([organizationId, e164])
+  /// Inbound routing matches on `To` E.164 alone — must be globally unique across orgs.
+  @@unique([e164])
   @@index([organizationId])
-  @@index([e164])
 }
 
 /// Two-way SMS thread: one row per org + external participant phone (E.164).
@@ -238,9 +250,30 @@ model Campaign {
   sendingPhoneNumber   SendingPhoneNumber? @relation(fields: [sendingPhoneNumberId], references: [id], onDelete: SetNull)
   messages             CampaignMessage[]
   statusTransitions    CampaignStatusTransition[]
+  sendJobs             CampaignSendJob[]
 
   @@index([organizationId])
   @@index([organizationId, status])
+}
+
+/// One row per send attempt lifecycle for a campaign; worker claims PENDING jobs and runs Twilio sends.
+model CampaignSendJob {
+  id             String                @id @default(cuid())
+  organizationId String
+  campaignId     String
+  status         CampaignSendJobStatus @default(PENDING)
+  attemptCount   Int                   @default(0)
+  startedAt      DateTime?
+  finishedAt     DateTime?
+  lastError      String?
+  createdAt      DateTime              @default(now())
+  updatedAt      DateTime              @updatedAt
+  organization   Organization        @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  campaign       Campaign            @relation(fields: [campaignId], references: [id], onDelete: Cascade)
+
+  @@index([organizationId])
+  @@index([campaignId])
+  @@index([status, createdAt])
 }
 
 /// Auditable campaign status changes (append-only).

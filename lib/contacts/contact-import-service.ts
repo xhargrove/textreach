@@ -1,5 +1,6 @@
+/* eslint-disable @typescript-eslint/no-explicit-any */
 import { ApiError } from "@/lib/api/errors";
-import { prisma } from "@/lib/prisma";
+import { getSupabaseAdminClient } from "@/lib/supabase/admin";
 import { suggestCsvMapping } from "./csv-column-map";
 import {
   CSV_IMPORT_CREATE_CHUNK,
@@ -16,12 +17,18 @@ async function countExistingPhonesInOrg(
   const uniq = [...new Set(phones)];
   const chunkSize = 2000;
   let total = 0;
+  const supabase = getSupabaseAdminClient() as any;
   for (let i = 0; i < uniq.length; i += chunkSize) {
     const slice = uniq.slice(i, i + chunkSize);
-    const n = await prisma.contact.count({
-      where: { organizationId, phoneE164: { in: slice } },
-    });
-    total += n;
+    const { count, error } = await supabase
+      .from("Contact")
+      .select("id", { count: "exact", head: true })
+      .eq("organizationId", organizationId)
+      .in("phoneE164", slice);
+    if (error) {
+      throw new Error(`Failed counting existing phones: ${error.message}`);
+    }
+    total += count ?? 0;
   }
   return total;
 }
@@ -84,14 +91,17 @@ export async function executeContactCsvImport(input: {
   const scan = scanCsvRows(rows, mapping);
 
   let inserted = 0;
+  const supabase = getSupabaseAdminClient() as any;
   for (
     let i = 0;
     i < scan.normalizedUnique.length;
     i += CSV_IMPORT_CREATE_CHUNK
   ) {
     const batch = scan.normalizedUnique.slice(i, i + CSV_IMPORT_CREATE_CHUNK);
-    const result = await prisma.contact.createMany({
-      data: batch.map((n) => ({
+    const { data, error } = await supabase
+      .from("Contact")
+      .upsert(
+        batch.map((n) => ({
         organizationId: input.organizationId,
         firstName: n.firstName,
         lastName: n.lastName,
@@ -102,9 +112,13 @@ export async function executeContactCsvImport(input: {
         source: n.source,
         notes: n.notes,
       })),
-      skipDuplicates: true,
-    });
-    inserted += result.count;
+        { onConflict: "organizationId,phoneE164", ignoreDuplicates: true },
+      )
+      .select("id");
+    if (error) {
+      throw new Error(`Failed importing contacts: ${error.message}`);
+    }
+    inserted += (data ?? []).length;
   }
 
   const skippedExisting = scan.normalizedUnique.length - inserted;
