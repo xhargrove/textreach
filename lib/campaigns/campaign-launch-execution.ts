@@ -1,4 +1,3 @@
-/* eslint-disable @typescript-eslint/no-explicit-any */
 /**
  * Campaign launch: atomic DRAFT→SENDING claim, PENDING CampaignMessage rows, and a
  * PENDING CampaignSendJob. Actual Twilio sends run in the worker (`campaign-send-job-service`)
@@ -9,7 +8,7 @@ import {
   CampaignMessageStatus,
   CampaignSendJobStatus,
   CampaignStatus,
-} from "@/app/generated/prisma/enums";
+} from "@/lib/enums/canonical";
 import { ApiError } from "@/lib/api/errors";
 import { getSupabaseAdminClient } from "@/lib/supabase/admin";
 import { sendCampaignRecipientOutboundIfPending } from "@/lib/campaigns/campaign-recipient-send";
@@ -37,7 +36,7 @@ export async function abortCampaignLaunchAsFailed(
   lastError: string,
   transitionReason: string,
 ): Promise<void> {
-  const supabase = getSupabaseAdminClient() as any;
+  const supabase = getSupabaseAdminClient();
   const now = new Date().toISOString();
   const { data: updatedRows } = await supabase
     .from("Campaign")
@@ -72,7 +71,7 @@ export async function claimCampaignLaunchAndCreateOutboundRecords(input: {
 }): Promise<LaunchClaimResult> {
   const { organizationId, campaignId, contactIds, launchedAt } = input;
 
-  const supabase = getSupabaseAdminClient() as any;
+  const supabase = getSupabaseAdminClient();
   const { data: swapped, error: swapError } = await supabase
     .from("Campaign")
     .update({
@@ -199,12 +198,13 @@ export async function finalizeCampaignLaunchSuccess(input: {
 }): Promise<{ finalized: boolean }> {
   const { campaignId, completedAt } = input;
 
-  const supabase = getSupabaseAdminClient() as any;
-  const { count: failedCount = 0 } = await supabase
+  const supabase = getSupabaseAdminClient();
+  const { count: failedCountRaw } = await supabase
     .from("CampaignMessage")
     .select("id", { count: "exact", head: true })
     .eq("campaignId", campaignId)
     .eq("status", CampaignMessageStatus.FAILED);
+  const failedCount = failedCountRaw ?? 0;
 
   const { data: updated } = await supabase
     .from("Campaign")
@@ -247,7 +247,7 @@ export async function reconcileStuckCampaignLaunch(
     }
   | { ok: false; code: "NOT_FOUND" | "PENDING_REMAIN"; message: string }
 > {
-  const supabase = getSupabaseAdminClient() as any;
+  const supabase = getSupabaseAdminClient();
   const { data: campaign } = await supabase
     .from("Campaign")
     .select("status")
@@ -269,11 +269,12 @@ export async function reconcileStuckCampaignLaunch(
     };
   }
 
-  const { count: pending = 0 } = await supabase
+  const { count: pendingRaw } = await supabase
     .from("CampaignMessage")
     .select("id", { count: "exact", head: true })
     .eq("campaignId", campaignId)
     .eq("status", CampaignMessageStatus.PENDING);
+  const pending = pendingRaw ?? 0;
   if (pending > 0) {
     return {
       ok: false,

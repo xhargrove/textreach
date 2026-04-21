@@ -1,4 +1,3 @@
-/* eslint-disable @typescript-eslint/no-explicit-any */
 /**
  * Single-recipient campaign outbound unit (Twilio + CampaignMessage row update).
  *
@@ -9,7 +8,7 @@
  * `executeCampaignTwilioSendPhase`). Retries skip non-PENDING rows — no duplicate Twilio sends.
  */
 
-import { CampaignMessageStatus } from "@/app/generated/prisma/enums";
+import { CampaignMessageStatus } from "@/lib/enums/canonical";
 import { getSupabaseAdminClient } from "@/lib/supabase/admin";
 import { sendOrgOutboundSms } from "@/lib/messaging/messaging-service";
 import { formatOutboundSendFailure } from "@/lib/campaigns/campaign-errors";
@@ -29,7 +28,7 @@ export async function sendCampaignRecipientOutboundIfPending(input: {
     return "skipped";
   }
 
-  const supabase = getSupabaseAdminClient() as any;
+  const supabase = getSupabaseAdminClient();
   const { data: fresh, error: freshError } = await supabase
     .from("CampaignMessage")
     .select("id,campaign:Campaign!inner(organizationId)")

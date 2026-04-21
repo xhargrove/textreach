@@ -1,4 +1,3 @@
-/* eslint-disable @typescript-eslint/no-explicit-any */
 import { ApiError } from "@/lib/api/errors";
 import { normalizeToE164 } from "@/lib/contacts/phone";
 import { getSupabaseAdminClient } from "@/lib/supabase/admin";
@@ -32,7 +31,7 @@ export function phoneToDto(row: SendingPhoneNumberRow) {
 export type SendingPhoneNumberDto = ReturnType<typeof phoneToDto>;
 
 export async function getMessagingProfile(organizationId: string) {
-  const supabase = getSupabaseAdminClient() as any;
+  const supabase = getSupabaseAdminClient();
   const { data: row, error } = await supabase
     .from("OrganizationMessagingProfile")
     .select("messagingServiceSid")
@@ -67,7 +66,7 @@ export async function updateMessagingProfile(
     );
   }
 
-  const supabase = getSupabaseAdminClient() as any;
+  const supabase = getSupabaseAdminClient();
   const { data: row, error } = await supabase
     .from("OrganizationMessagingProfile")
     .upsert(
@@ -89,7 +88,7 @@ export async function updateMessagingProfile(
 }
 
 export async function listSendingPhoneNumbers(organizationId: string) {
-  const supabase = getSupabaseAdminClient() as any;
+  const supabase = getSupabaseAdminClient();
   const { data: rows, error } = await supabase
     .from("SendingPhoneNumber")
     .select(
@@ -107,7 +106,7 @@ export async function getSendingPhoneNumber(
   organizationId: string,
   phoneNumberId: string,
 ): Promise<SendingPhoneNumberDto | null> {
-  const supabase = getSupabaseAdminClient() as any;
+  const supabase = getSupabaseAdminClient();
   const { data: row, error } = await supabase
     .from("SendingPhoneNumber")
     .select(
@@ -147,7 +146,7 @@ export async function createSendingPhoneNumber(
     }
   }
 
-  const supabase = getSupabaseAdminClient() as any;
+  const supabase = getSupabaseAdminClient();
   const { count, error: countError } = await supabase
     .from("SendingPhoneNumber")
     .select("id", { count: "exact", head: true })
@@ -198,7 +197,7 @@ export async function updateSendingPhoneNumber(
     isDefault?: boolean;
   },
 ) {
-  const supabase = getSupabaseAdminClient() as any;
+  const supabase = getSupabaseAdminClient();
   const { data: existing, error: existingError } = await supabase
     .from("SendingPhoneNumber")
     .select("id,e164")
@@ -304,7 +303,7 @@ export async function deleteSendingPhoneNumber(
   organizationId: string,
   phoneNumberId: string,
 ) {
-  const supabase = getSupabaseAdminClient() as any;
+  const supabase = getSupabaseAdminClient();
   const { data: existing, error: existingError } = await supabase
     .from("SendingPhoneNumber")
     .select("id,isDefault")
@@ -393,7 +392,7 @@ export async function sendOrgOutboundSms(
     );
   }
 
-  const supabase = getSupabaseAdminClient() as any;
+  const supabase = getSupabaseAdminClient();
 
   const explicitPhone =
     input.sendingPhoneNumberId?.trim() != null &&

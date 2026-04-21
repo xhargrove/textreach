@@ -1,7 +1,10 @@
 import { z } from "zod";
-import { ContactStatus } from "@/app/generated/prisma/enums";
+import { ContactStatus } from "@/lib/enums/canonical";
 
-const contactStatusZ = z.enum([ContactStatus.ACTIVE, ContactStatus.UNSUBSCRIBED]);
+const contactStatusZ = z.enum([
+  ContactStatus.ACTIVE,
+  ContactStatus.UNSUBSCRIBED,
+] as [ContactStatus, ContactStatus]);
 
 export const createContactBodySchema = z
   .object({

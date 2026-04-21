@@ -1,4 +1,3 @@
-/* eslint-disable @typescript-eslint/no-explicit-any */
 import { ApiError } from "@/lib/api/errors";
 import { getSupabaseAdminClient } from "@/lib/supabase/admin";
 import { suggestCsvMapping } from "./csv-column-map";
@@ -17,7 +16,7 @@ async function countExistingPhonesInOrg(
   const uniq = [...new Set(phones)];
   const chunkSize = 2000;
   let total = 0;
-  const supabase = getSupabaseAdminClient() as any;
+  const supabase = getSupabaseAdminClient();
   for (let i = 0; i < uniq.length; i += chunkSize) {
     const slice = uniq.slice(i, i + chunkSize);
     const { count, error } = await supabase
@@ -91,7 +90,7 @@ export async function executeContactCsvImport(input: {
   const scan = scanCsvRows(rows, mapping);
 
   let inserted = 0;
-  const supabase = getSupabaseAdminClient() as any;
+  const supabase = getSupabaseAdminClient();
   for (
     let i = 0;
     i < scan.normalizedUnique.length;

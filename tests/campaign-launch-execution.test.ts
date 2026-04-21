@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { CampaignStatus } from "@/app/generated/prisma/enums";
+import { CampaignStatus } from "@/lib/enums/canonical";
 
 const {
   campaignUpdateSelectMock,

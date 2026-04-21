@@ -1,7 +1,9 @@
 import type { NextRequest } from "next/server";
+import { assertProductionRuntimeEnvOnce } from "@/lib/env/deployment";
 import { updateSupabaseSession } from "@/lib/supabase/middleware";
 
 export async function proxy(request: NextRequest) {
+  assertProductionRuntimeEnvOnce();
   return updateSupabaseSession(request);
 }
 

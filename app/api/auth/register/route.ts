@@ -1,4 +1,3 @@
-/* eslint-disable @typescript-eslint/no-explicit-any */
 import { NextResponse } from "next/server";
 import { randomUUID } from "crypto";
 import { z } from "zod";
@@ -17,7 +16,7 @@ export async function POST(request: Request) {
   return runApi(async () => {
     const body = registerSchema.parse(await request.json());
     const email = body.email.toLowerCase();
-    const supabaseAdmin = getSupabaseAdminClient() as any;
+    const supabaseAdmin = getSupabaseAdminClient();
 
     const { data: existingByEmail } = await supabaseAdmin
       .from("User")

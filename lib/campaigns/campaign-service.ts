@@ -1,6 +1,6 @@
-/* eslint-disable @typescript-eslint/no-explicit-any */
-import { CampaignStatus } from "@/app/generated/prisma/enums";
+import { CampaignStatus } from "@/lib/enums/canonical";
 import { ApiError } from "@/lib/api/errors";
+import type { Database } from "@/lib/supabase/database.types";
 import { getSupabaseAdminClient } from "@/lib/supabase/admin";
 import { evaluateMessagingReadiness } from "@/lib/messaging/messaging-readiness";
 import { getCampaignSendJobById } from "@/lib/campaigns/campaign-send-job-service";
@@ -26,7 +26,7 @@ async function validateSendingPhone(
 ) {
   const id = sendingPhoneNumberId?.trim();
   if (!id) return;
-  const supabase = getSupabaseAdminClient() as any;
+  const supabase = getSupabaseAdminClient();
   const { data } = await supabase
     .from("SendingPhoneNumber")
     .select("id")
@@ -42,7 +42,7 @@ async function validateCampaignTargets(
   organizationId: string,
   targets: CampaignTargetSnapshot,
 ) {
-  const supabase = getSupabaseAdminClient() as any;
+  const supabase = getSupabaseAdminClient();
   for (const listId of targets.targetListIds) {
     const { data } = await supabase
       .from("List")
@@ -73,7 +73,15 @@ async function validateCampaignTargets(
   }
 }
 
-function transitionToDto(t: any) {
+type CampaignStatusTransitionRow =
+  Database["public"]["Tables"]["CampaignStatusTransition"]["Row"];
+
+function transitionToDto(
+  t: Pick<
+    CampaignStatusTransitionRow,
+    "id" | "fromStatus" | "toStatus" | "reason" | "createdAt"
+  >,
+) {
   return {
     id: t.id,
     fromStatus: t.fromStatus,
@@ -83,7 +91,13 @@ function transitionToDto(t: any) {
   };
 }
 
-export function campaignSummaryToDto(c: any) {
+type CampaignRow = Database["public"]["Tables"]["Campaign"]["Row"];
+
+type CampaignSummaryInput = CampaignRow & {
+  _count?: { messages?: number };
+};
+
+export function campaignSummaryToDto(c: CampaignSummaryInput) {
   return {
     id: c.id,
     organizationId: c.organizationId,
@@ -103,7 +117,14 @@ export function campaignSummaryToDto(c: any) {
   };
 }
 
-export function campaignDetailToDto(c: any) {
+export function campaignDetailToDto(
+  c: CampaignSummaryInput & {
+    statusTransitions?: Pick<
+      CampaignStatusTransitionRow,
+      "id" | "fromStatus" | "toStatus" | "reason" | "createdAt"
+    >[];
+  },
+) {
   return {
     ...campaignSummaryToDto(c),
     statusTransitions: (c.statusTransitions ?? []).map(transitionToDto),
@@ -112,12 +133,12 @@ export function campaignDetailToDto(c: any) {
 }
 
 async function countCampaignMessages(campaignId: string): Promise<number> {
-  const supabase = getSupabaseAdminClient() as any;
-  const { count = 0 } = await supabase
+  const supabase = getSupabaseAdminClient();
+  const { count } = await supabase
     .from("CampaignMessage")
     .select("id", { count: "exact", head: true })
     .eq("campaignId", campaignId);
-  return count;
+  return count ?? 0;
 }
 
 export async function createCampaign(
@@ -138,7 +159,7 @@ export async function createCampaign(
     targetSegmentId: input.targetSegmentId ?? null,
   });
 
-  const supabase = getSupabaseAdminClient() as any;
+  const supabase = getSupabaseAdminClient();
   const { data: c, error } = await supabase
     .from("Campaign")
     .insert({
@@ -176,7 +197,7 @@ export async function updateCampaign(
     targetSegmentId?: string | null;
   },
 ) {
-  const supabase = getSupabaseAdminClient() as any;
+  const supabase = getSupabaseAdminClient();
   const { data: existing } = await supabase
     .from("Campaign")
     .select("*")
@@ -244,7 +265,7 @@ export async function getCampaign(
   campaignId: string,
   opts?: { detail?: boolean },
 ) {
-  const supabase = getSupabaseAdminClient() as any;
+  const supabase = getSupabaseAdminClient();
   const { data: row } = await supabase
     .from("Campaign")
     .select("*")
@@ -254,11 +275,12 @@ export async function getCampaign(
   if (!row) return null;
   const messageCount = await countCampaignMessages(campaignId);
   if (opts?.detail) {
-    const { data: statusTransitions = [] } = await supabase
+    const { data: transitionsRaw } = await supabase
       .from("CampaignStatusTransition")
       .select("*")
       .eq("campaignId", campaignId)
       .order("createdAt", { ascending: true });
+    const statusTransitions = transitionsRaw ?? [];
     return campaignDetailToDto({ ...row, statusTransitions, _count: { messages: messageCount } });
   }
   return campaignSummaryToDto({ ...row, _count: { messages: messageCount } });
@@ -269,7 +291,7 @@ export async function listCampaigns(
   opts: { take: number; cursor?: string },
 ) {
   const take = opts.take;
-  const supabase = getSupabaseAdminClient() as any;
+  const supabase = getSupabaseAdminClient();
   let query = supabase
     .from("Campaign")
     .select("*")
@@ -284,7 +306,8 @@ export async function listCampaigns(
       .maybeSingle();
     if (cursorRow?.createdAt) query = query.lt("createdAt", cursorRow.createdAt);
   }
-  const { data: rows = [] } = await query;
+  const { data } = await query;
+  const rows = data ?? [];
 
   let nextCursor: string | undefined;
   let items = rows;
@@ -293,7 +316,7 @@ export async function listCampaigns(
     items = rows.slice(0, take);
   }
   const withCounts = await Promise.all(
-    items.map(async (c: any) => ({ ...c, _count: { messages: await countCampaignMessages(c.id) } })),
+    items.map(async (c) => ({ ...c, _count: { messages: await countCampaignMessages(c.id) } })),
   );
   return {
     campaigns: withCounts.map(campaignSummaryToDto),
@@ -302,7 +325,7 @@ export async function listCampaigns(
 }
 
 async function failDraftCampaign(campaignId: string, reason: string, lastError: string) {
-  const supabase = getSupabaseAdminClient() as any;
+  const supabase = getSupabaseAdminClient();
   const now = new Date().toISOString();
   const { data: updated } = await supabase
     .from("Campaign")
@@ -337,7 +360,7 @@ async function launchResult(
 }
 
 export async function launchCampaign(organizationId: string, campaignId: string) {
-  const supabase = getSupabaseAdminClient() as any;
+  const supabase = getSupabaseAdminClient();
   const { data: campaign } = await supabase
     .from("Campaign")
     .select("*")
@@ -426,7 +449,7 @@ export async function listCampaignMessages(
   campaignId: string,
   opts: { take: number; cursor?: string },
 ) {
-  const supabase = getSupabaseAdminClient() as any;
+  const supabase = getSupabaseAdminClient();
   const { data: campaign } = await supabase
     .from("Campaign")
     .select("id")
@@ -450,7 +473,8 @@ export async function listCampaignMessages(
       .maybeSingle();
     if (cursorRow?.createdAt) query = query.gt("createdAt", cursorRow.createdAt);
   }
-  const { data: rows = [] } = await query;
+  const { data } = await query;
+  const rows = data ?? [];
 
   let nextCursor: string | undefined;
   let items = rows;
@@ -459,7 +483,7 @@ export async function listCampaignMessages(
     items = rows.slice(0, take);
   }
   return {
-    messages: items.map((m: any) => ({
+    messages: items.map((m) => ({
       id: m.id,
       contactId: m.contactId,
       status: m.status,

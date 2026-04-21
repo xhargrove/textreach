@@ -1,8 +1,7 @@
-/* eslint-disable @typescript-eslint/no-explicit-any */
 import {
   CampaignSendJobStatus,
   CampaignStatus,
-} from "@/app/generated/prisma/enums";
+} from "@/lib/enums/canonical";
 import { getSupabaseAdminClient } from "@/lib/supabase/admin";
 import {
   abortCampaignLaunchAsFailed,
@@ -10,6 +9,7 @@ import {
   finalizeCampaignLaunchSuccess,
 } from "@/lib/campaigns/campaign-launch-execution";
 import { formatOutboundSendFailure } from "@/lib/campaigns/campaign-errors";
+import type { Database } from "@/lib/supabase/database.types";
 
 export type CampaignSendJobSummaryDto = {
   id: string;
@@ -24,13 +24,22 @@ export type CampaignSendJobSummaryDto = {
   updatedAt: string;
 };
 
-function toDto(row: any): CampaignSendJobSummaryDto {
+/** PostgREST row for worker claim / execute paths (typed via `Database`). */
+export type CampaignSendJobRow =
+  Database["public"]["Tables"]["CampaignSendJob"]["Row"];
+
+type CampaignMessageLite = Pick<
+  Database["public"]["Tables"]["CampaignMessage"]["Row"],
+  "id" | "contactId" | "status" | "createdAt"
+>;
+
+function toDto(row: CampaignSendJobRow): CampaignSendJobSummaryDto {
   return {
     id: row.id,
     organizationId: row.organizationId,
     campaignId: row.campaignId,
-    status: row.status,
-    attemptCount: row.attemptCount,
+    status: row.status as CampaignSendJobStatus,
+    attemptCount: row.attemptCount ?? 0,
     startedAt: row.startedAt ? new Date(row.startedAt).toISOString() : null,
     finishedAt: row.finishedAt ? new Date(row.finishedAt).toISOString() : null,
     lastError: row.lastError,
@@ -42,7 +51,7 @@ function toDto(row: any): CampaignSendJobSummaryDto {
 export async function getCampaignSendJobById(
   jobId: string,
 ): Promise<CampaignSendJobSummaryDto | null> {
-  const supabase = getSupabaseAdminClient() as any;
+  const supabase = getSupabaseAdminClient();
   const { data: row } = await supabase
     .from("CampaignSendJob")
     .select("*")
@@ -55,7 +64,7 @@ export async function getLatestCampaignSendJobForCampaign(
   organizationId: string,
   campaignId: string,
 ): Promise<CampaignSendJobSummaryDto | null> {
-  const supabase = getSupabaseAdminClient() as any;
+  const supabase = getSupabaseAdminClient();
   const { data: row } = await supabase
     .from("CampaignSendJob")
     .select("*")
@@ -87,12 +96,13 @@ export async function recoverStaleRunningCampaignSendJobs(): Promise<number> {
     return 0;
   }
   const cutoff = staleRunningCutoff();
-  const supabase = getSupabaseAdminClient() as any;
-  const { data: stale = [] } = await supabase
+  const supabase = getSupabaseAdminClient();
+  const { data: staleRaw } = await supabase
     .from("CampaignSendJob")
     .select("id")
     .eq("status", CampaignSendJobStatus.RUNNING)
     .or(`startedAt.lt.${cutoff.toISOString()},startedAt.is.null`);
+  const stale = staleRaw ?? [];
 
   let recovered = 0;
   for (const row of stale) {
@@ -122,8 +132,8 @@ export async function recoverStaleRunningCampaignSendJobs(): Promise<number> {
 /**
  * Atomically claims one PENDING job (PENDING → RUNNING). Safe under concurrent workers.
  */
-export async function claimNextPendingCampaignSendJob(): Promise<any | null> {
-  const supabase = getSupabaseAdminClient() as any;
+export async function claimNextPendingCampaignSendJob(): Promise<CampaignSendJobRow | null> {
+  const supabase = getSupabaseAdminClient();
   const { data: next } = await supabase
     .from("CampaignSendJob")
     .select("*")
@@ -148,8 +158,8 @@ export async function claimNextPendingCampaignSendJob(): Promise<any | null> {
 }
 
 async function markJobFailed(jobId: string, lastError: string): Promise<void> {
-  const supabase = getSupabaseAdminClient() as any;
-  await supabase
+  const supabase = getSupabaseAdminClient();
+  const { error } = await supabase
     .from("CampaignSendJob")
     .update({
       status: CampaignSendJobStatus.FAILED,
@@ -157,15 +167,24 @@ async function markJobFailed(jobId: string, lastError: string): Promise<void> {
       lastError,
     })
     .eq("id", jobId);
+  if (error) {
+    console.error(
+      JSON.stringify({
+        event: "campaign_send_job_mark_failed_update_error",
+        jobId,
+        message: error.message,
+      }),
+    );
+  }
 }
 
 /**
  * Executes Twilio send + campaign finalize for a claimed job. Does not claim — caller must pass a RUNNING job row.
  */
 export async function executeCampaignSendJobWork(
-  job: any,
+  job: CampaignSendJobRow,
 ): Promise<void> {
-  const supabase = getSupabaseAdminClient() as any;
+  const supabase = getSupabaseAdminClient();
   const { data: campaign } = await supabase
     .from("Campaign")
     .select("*")
@@ -185,27 +204,30 @@ export async function executeCampaignSendJobWork(
     return;
   }
 
-  if (campaign.status !== CampaignStatus.SENDING) {
+  const c = campaign;
+  if (c.status !== CampaignStatus.SENDING) {
     await markJobFailed(
       job.id,
-      `campaign_not_sending:${campaign.status}`,
+      `campaign_not_sending:${c.status}`,
     );
     console.error(
       JSON.stringify({
         event: "campaign_send_job_invalid_campaign_status",
         jobId: job.id,
         campaignId: job.campaignId,
-        status: campaign.status,
+        status: c.status,
       }),
     );
     return;
   }
 
-  const { data: messages = [] } = await supabase
+  const { data: messagesRaw } = await supabase
     .from("CampaignMessage")
     .select("id,contactId,status,createdAt")
     .eq("campaignId", job.campaignId)
     .order("createdAt", { ascending: true });
+
+  const messages: CampaignMessageLite[] = messagesRaw ?? [];
 
   if (messages.length === 0) {
     await markJobFailed(job.id, "no_campaign_messages");
@@ -217,20 +239,24 @@ export async function executeCampaignSendJobWork(
     return;
   }
 
-  const contactIds = [...new Set(messages.map((m: any) => m.contactId))];
-  const { data: contacts = [] } = await supabase
+  const contactIds = [...new Set(messages.map((m) => m.contactId))];
+  const { data: contactsRaw } = await supabase
     .from("Contact")
     .select("id,phoneE164")
     .in("id", contactIds)
     .eq("organizationId", job.organizationId);
+  const contacts: Pick<
+    Database["public"]["Tables"]["Contact"]["Row"],
+    "id" | "phoneE164"
+  >[] = contactsRaw ?? [];
   const phoneById = new Map<string, string>(
-    contacts.map((c: any) => [c.id as string, c.phoneE164 as string]),
+    contacts.map((row) => [row.id, row.phoneE164]),
   );
 
   await executeCampaignTwilioSendPhase({
     organizationId: job.organizationId,
-    body: campaign.body,
-    sendingPhoneNumberId: campaign.sendingPhoneNumberId,
+    body: c.body,
+    sendingPhoneNumberId: c.sendingPhoneNumberId,
     messageRows: messages,
     phoneByContactId: phoneById,
   });
@@ -255,7 +281,7 @@ export async function executeCampaignSendJobWork(
     return;
   }
 
-  await supabase
+  const { error: completeError } = await supabase
     .from("CampaignSendJob")
     .update({
       status: CampaignSendJobStatus.COMPLETED,
@@ -263,6 +289,15 @@ export async function executeCampaignSendJobWork(
       lastError: null,
     })
     .eq("id", job.id);
+  if (completeError) {
+    console.error(
+      JSON.stringify({
+        event: "campaign_send_job_complete_update_error",
+        jobId: job.id,
+        message: completeError.message,
+      }),
+    );
+  }
 }
 
 /**

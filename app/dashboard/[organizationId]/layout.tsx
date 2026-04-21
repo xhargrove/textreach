@@ -1,6 +1,8 @@
 import Link from "next/link";
 import { redirect } from "next/navigation";
 import type { ReactNode } from "react";
+import { resolveDashboardOrgShellAccess } from "@/lib/auth/dashboard-org-shell";
+import { verifyOrgMembership } from "@/lib/auth/org-membership";
 import { getServerSessionUserId } from "@/lib/auth/session";
 import { SignOutButton } from "@/app/dashboard/sign-out-button";
 
@@ -13,8 +15,19 @@ export default async function DashboardOrganizationLayout({
 }) {
   const { organizationId } = await params;
   const userId = await getServerSessionUserId();
-  if (!userId) {
-    redirect(`/auth/sign-in?next=${encodeURIComponent(`/dashboard/${organizationId}/contacts`)}`);
+  const isMember = userId
+    ? await verifyOrgMembership(userId, organizationId)
+    : false;
+  const access = resolveDashboardOrgShellAccess({
+    organizationId,
+    userId,
+    isMember,
+  });
+  if (access.kind === "redirect_sign_in") {
+    redirect(access.href);
+  }
+  if (access.kind === "redirect_not_member") {
+    redirect(access.href);
   }
   const base = `/dashboard/${organizationId}`;
 

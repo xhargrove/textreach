@@ -1,11 +1,12 @@
-import { createClient } from "@supabase/supabase-js";
+import { createClient, type SupabaseClient } from "@supabase/supabase-js";
+import type { Database } from "@/lib/supabase/database.types";
 import { getSupabaseServiceRoleKey, getSupabaseUrl } from "./config";
 
-let adminClient: ReturnType<typeof createClient> | null = null;
+let adminClient: SupabaseClient<Database> | null = null;
 
-export function getSupabaseAdminClient() {
+export function getSupabaseAdminClient(): SupabaseClient<Database> {
   if (!adminClient) {
-    adminClient = createClient(getSupabaseUrl(), getSupabaseServiceRoleKey(), {
+    adminClient = createClient<Database>(getSupabaseUrl(), getSupabaseServiceRoleKey(), {
       auth: {
         autoRefreshToken: false,
         persistSession: false,

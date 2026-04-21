@@ -1,6 +1,6 @@
 import { parse } from "csv-parse/sync";
 import { ApiError } from "@/lib/api/errors";
-import type { ContactStatus } from "@/app/generated/prisma/enums";
+import type { ContactStatus } from "@/lib/enums/canonical";
 import { getMappedCell } from "./csv-column-map";
 import type { CsvContactMapping } from "./import-schemas";
 import { normalizeToE164 } from "./phone";

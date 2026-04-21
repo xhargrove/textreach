@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { CampaignMessageStatus } from "@/app/generated/prisma/enums";
+import { CampaignMessageStatus } from "@/lib/enums/canonical";
 
 const {
   findPendingMaybeSingleMock,

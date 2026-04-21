@@ -1,4 +1,4 @@
-import type { SmsMessageDirection } from "@/app/generated/prisma/enums";
+import type { SmsMessageDirection } from "@/lib/enums/canonical";
 
 export type SmsConversationSummaryDto = {
   id: string;

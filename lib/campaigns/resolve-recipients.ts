@@ -1,5 +1,4 @@
-/* eslint-disable @typescript-eslint/no-explicit-any */
-import { ContactStatus } from "@/app/generated/prisma/enums";
+import { ContactStatus } from "@/lib/enums/canonical";
 import { ApiError } from "@/lib/api/errors";
 import { getSupabaseAdminClient } from "@/lib/supabase/admin";
 import {
@@ -23,7 +22,7 @@ export async function resolveCampaignRecipientContactIds(
   targets: CampaignTargetSnapshot,
 ): Promise<string[]> {
   const ids = new Set<string>();
-  const supabase = getSupabaseAdminClient() as any;
+  const supabase = getSupabaseAdminClient();
 
   for (const listId of targets.targetListIds) {
     const { data: list } = await supabase
@@ -35,13 +34,14 @@ export async function resolveCampaignRecipientContactIds(
     if (!list) {
       throw ApiError.badRequest(`Unknown list for this organization: ${listId}`);
     }
-    const { data: rows = [], error } = await supabase
+    const { data: rowsRaw, error } = await supabase
       .from("ContactOnList")
       .select("contactId")
       .eq("listId", listId);
     if (error) {
       throw new Error(`Failed resolving list contacts: ${error.message}`);
     }
+    const rows = rowsRaw ?? [];
     for (const r of rows) {
       ids.add(r.contactId);
     }
@@ -57,13 +57,14 @@ export async function resolveCampaignRecipientContactIds(
     if (!tag) {
       throw ApiError.badRequest(`Unknown tag for this organization: ${tagId}`);
     }
-    const { data: rows = [], error } = await supabase
+    const { data: rowsRaw, error } = await supabase
       .from("ContactOnTag")
       .select("contactId")
       .eq("tagId", tagId);
     if (error) {
       throw new Error(`Failed resolving tag contacts: ${error.message}`);
     }
+    const rows = rowsRaw ?? [];
     for (const r of rows) {
       ids.add(r.contactId);
     }
@@ -86,7 +87,7 @@ export async function resolveCampaignRecipientContactIds(
     return [];
   }
 
-  const { data: eligible = [], error: eligibleError } = await supabase
+  const { data: eligibleRaw, error: eligibleError } = await supabase
     .from("Contact")
     .select("id")
     .in("id", [...ids])
@@ -96,6 +97,7 @@ export async function resolveCampaignRecipientContactIds(
   if (eligibleError) {
     throw new Error(`Failed filtering eligible recipients: ${eligibleError.message}`);
   }
+  const eligible = eligibleRaw ?? [];
 
-  return eligible.map((c: any) => c.id);
+  return eligible.map((c) => c.id);
 }

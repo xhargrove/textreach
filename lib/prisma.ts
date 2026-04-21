@@ -1,3 +1,7 @@
+/**
+ * Prisma client for schema tooling / generated enum types. Runtime org data paths use Supabase.
+ * Importing `prisma` from app routes is discouraged; keep `DATABASE_URL` only if you run Prisma CLI.
+ */
 import { PrismaPg } from "@prisma/adapter-pg";
 import { Pool } from "pg";
 import { PrismaClient } from "@/app/generated/prisma/client";

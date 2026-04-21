@@ -1,5 +1,5 @@
 import { ApiError } from "@/lib/api/errors";
-import { getSupabaseAdminClient } from "@/lib/supabase/admin";
+import { verifyOrgMembership } from "@/lib/auth/org-membership";
 import { getSessionUserId } from "./session";
 
 export type OrgAccess = {
@@ -20,20 +20,7 @@ export async function requireOrganizationMember(
     throw ApiError.unauthorized();
   }
 
-  const supabase = getSupabaseAdminClient();
-  const { data: membership, error } = await supabase
-    .from("Membership")
-    .select("userId")
-    .eq("userId", userId)
-    .eq("organizationId", organizationId)
-    .maybeSingle();
-
-  if (error) {
-    throw new Error(
-      `Failed to verify organization membership: ${error.message}`,
-    );
-  }
-
+  const membership = await verifyOrgMembership(userId, organizationId);
   if (!membership) {
     throw ApiError.forbidden("Not a member of this organization");
   }

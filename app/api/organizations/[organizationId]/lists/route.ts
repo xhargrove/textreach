@@ -1,4 +1,3 @@
-/* eslint-disable @typescript-eslint/no-explicit-any */
 import { NextResponse } from "next/server";
 import { runApi } from "@/lib/api/route-handler";
 import { requireOrganizationMember } from "@/lib/auth/require-org-member";
@@ -13,7 +12,7 @@ export async function GET(request: Request, context: RouteContext) {
     const { organizationId } = await context.params;
     await requireOrganizationMember(request, organizationId);
 
-    const supabase = getSupabaseAdminClient() as any;
+    const supabase = getSupabaseAdminClient();
     const { data, error } = await supabase
       .from("List")
       .select("id,name")

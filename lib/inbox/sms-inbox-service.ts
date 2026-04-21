@@ -1,5 +1,4 @@
-/* eslint-disable @typescript-eslint/no-explicit-any */
-import { SmsMessageDirection } from "@/app/generated/prisma/enums";
+import { SmsMessageDirection } from "@/lib/enums/canonical";
 import { ApiError } from "@/lib/api/errors";
 import { normalizeToE164 } from "@/lib/contacts/phone";
 import { formatOutboundSendFailure } from "@/lib/campaigns/campaign-errors";
@@ -22,6 +21,21 @@ function contactDisplayName(
   return parts.length > 0 ? parts.join(" ") : null;
 }
 
+/** PostgREST `count` aggregate shape vs legacy `{ messages: n }` helper shape. */
+function inboxMessageCount(
+  raw:
+    | { messages: number }
+    | { count: number }
+    | { count: number }[]
+    | undefined,
+): number {
+  if (raw == null) return 0;
+  if (Array.isArray(raw)) return raw[0]?.count ?? 0;
+  if ("count" in raw && typeof raw.count === "number") return raw.count;
+  if ("messages" in raw && typeof raw.messages === "number") return raw.messages;
+  return 0;
+}
+
 function summaryToDto(
   row: {
     id: string;
@@ -29,14 +43,14 @@ function summaryToDto(
     participantPhoneE164: string;
     contactId: string | null;
     receivingSendingPhoneNumberId: string | null;
-    updatedAt: Date;
-    createdAt: Date;
+    updatedAt: string | Date;
+    createdAt: string | Date;
     contact: {
       firstName: string | null;
       lastName: string | null;
     } | null;
     messages: { body: string; direction: "INBOUND" | "OUTBOUND"; createdAt: string }[];
-    _count: { messages: number };
+    _count?: { messages: number } | { count: number } | { count: number }[];
   },
 ): SmsConversationSummaryDto {
   const last = row.messages[0] ?? null;
@@ -47,9 +61,9 @@ function summaryToDto(
     contactId: row.contactId,
     contactDisplay: contactDisplayName(row.contact),
     receivingSendingPhoneNumberId: row.receivingSendingPhoneNumberId,
-    updatedAt: row.updatedAt.toISOString(),
-    createdAt: row.createdAt.toISOString(),
-    messageCount: row._count.messages,
+    updatedAt: new Date(row.updatedAt).toISOString(),
+    createdAt: new Date(row.createdAt).toISOString(),
+    messageCount: inboxMessageCount(row._count),
     lastMessagePreview: last
       ? {
           body: last.body,
@@ -63,7 +77,7 @@ function summaryToDto(
 export async function processTwilioInboundSms(
   params: Record<string, string>,
 ): Promise<{ status: number; twiml: string }> {
-  const supabase = getSupabaseAdminClient() as any;
+  const supabase = getSupabaseAdminClient();
   const messageSid = params.MessageSid?.trim();
   if (!messageSid) {
     return { status: 400, twiml: EMPTY_SMS_TWIML };
@@ -89,10 +103,11 @@ export async function processTwilioInboundSms(
     return { status: 200, twiml: EMPTY_SMS_TWIML };
   }
 
-  const { data: routes = [] } = await supabase
+  const { data: routesRaw } = await supabase
     .from("SendingPhoneNumber")
     .select("id,organizationId")
     .eq("e164", toE164);
+  const routes = routesRaw ?? [];
 
   if (routes.length === 0) {
     console.warn("[twilio inbound] no org for To", { toE164 });
@@ -100,8 +115,8 @@ export async function processTwilioInboundSms(
   }
 
   if (routes.length > 1) {
-    const organizationIds = routes.map((r: any) => r.organizationId);
-    const sendingPhoneNumberIds = routes.map((r: any) => r.id);
+    const organizationIds = routes.map((r) => r.organizationId);
+    const sendingPhoneNumberIds = routes.map((r) => r.id);
     console.error(
       JSON.stringify({
         event: "twilio_inbound_route_ambiguous",
@@ -178,7 +193,7 @@ export async function listSmsConversations(
   organizationId: string,
   opts: { take: number; cursor?: string },
 ) {
-  const supabase = getSupabaseAdminClient() as any;
+  const supabase = getSupabaseAdminClient();
   const take = opts.take;
   let query = supabase
     .from("SmsConversation")
@@ -204,7 +219,7 @@ export async function listSmsConversations(
   }
 
   return {
-    conversations: items.map((r: any) => summaryToDto(r)),
+    conversations: items.map((r) => summaryToDto(r)),
     nextCursor,
   };
 }
@@ -213,7 +228,7 @@ export async function getSmsConversationForOrg(
   organizationId: string,
   conversationId: string,
 ): Promise<SmsConversationDetailDto | null> {
-  const supabase = getSupabaseAdminClient() as any;
+  const supabase = getSupabaseAdminClient();
   const { data: row, error } = await supabase
     .from("SmsConversation")
     .select(
@@ -274,7 +289,7 @@ export async function listSmsConversationMessages(
   conversationId: string,
   opts: { take: number; beforeCreatedAt?: string },
 ) {
-  const supabase = getSupabaseAdminClient() as any;
+  const supabase = getSupabaseAdminClient();
   const { data: conv } = await supabase
     .from("SmsConversation")
     .select("id")
@@ -305,7 +320,8 @@ export async function listSmsConversationMessages(
   if (before) {
     query = query.lt("createdAt", before.toISOString());
   }
-  const { data: rows = [] } = await query;
+  const { data } = await query;
+  const rows = data ?? [];
 
   let nextOlderCursor: string | undefined;
   let items = rows;
@@ -326,7 +342,7 @@ export async function replyToSmsConversation(
   conversationId: string,
   input: { body: string; sendingPhoneNumberId?: string | null },
 ) {
-  const supabase = getSupabaseAdminClient() as any;
+  const supabase = getSupabaseAdminClient();
   const { data: conv } = await supabase
     .from("SmsConversation")
     .select(

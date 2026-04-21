@@ -1,4 +1,3 @@
-/* eslint-disable @typescript-eslint/no-explicit-any */
 import { randomUUID } from "crypto";
 import { getSupabaseAdminClient } from "@/lib/supabase/admin";
 import { getSupabaseServerClient } from "@/lib/supabase/server";
@@ -25,7 +24,7 @@ function resolveDevImpersonationUserId(): string | null {
 
 export async function getServerSessionUserId(): Promise<string | null> {
   const supabase = await getSupabaseServerClient();
-  const admin = getSupabaseAdminClient() as any;
+  const admin = getSupabaseAdminClient();
   const {
     data: { user },
   } = await supabase.auth.getUser();
@@ -89,7 +88,7 @@ export async function getServerSessionUserId(): Promise<string | null> {
 /**
  * Resolve the authenticated TextReach user id for this HTTP request.
  *
- * Real Auth: NextAuth session (credentials provider) is the primary source.
+ * Primary: Supabase Auth (cookies) mapped to app `User` via `supabaseAuthUserId` / email / self-heal insert.
  * Development fallback: DEV_IMPERSONATE_USER_ID (local dev only) when no session exists.
  */
 export async function getSessionUserId(_request: Request): Promise<string | null> {

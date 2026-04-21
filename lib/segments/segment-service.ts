@@ -1,4 +1,3 @@
-/* eslint-disable @typescript-eslint/no-explicit-any */
 import { ApiError } from "@/lib/api/errors";
 import { getSupabaseAdminClient } from "@/lib/supabase/admin";
 import {
@@ -20,7 +19,7 @@ export async function validateSegmentReferences(
   organizationId: string,
   definition: SegmentDefinitionV1,
 ) {
-  const supabase = getSupabaseAdminClient() as any;
+  const supabase = getSupabaseAdminClient();
   for (const c of definition.clauses) {
     if (c.type === "hasTagId") {
       const { data: t } = await supabase
@@ -48,8 +47,8 @@ export async function validateSegmentReferences(
 }
 
 export async function listSegments(organizationId: string) {
-  const supabase = getSupabaseAdminClient() as any;
-  const { data = [], error } = await supabase
+  const supabase = getSupabaseAdminClient();
+  const { data, error } = await supabase
     .from("Segment")
     .select("id,name,createdAt,updatedAt")
     .eq("organizationId", organizationId)
@@ -57,7 +56,8 @@ export async function listSegments(organizationId: string) {
   if (error) {
     throw new Error(`Failed to list segments: ${error.message}`);
   }
-  return data.map((r: any) => ({
+  const rows = data ?? [];
+  return rows.map((r) => ({
     ...r,
     createdAt: new Date(r.createdAt),
     updatedAt: new Date(r.updatedAt),
@@ -65,7 +65,7 @@ export async function listSegments(organizationId: string) {
 }
 
 export async function getSegment(organizationId: string, segmentId: string) {
-  const supabase = getSupabaseAdminClient() as any;
+  const supabase = getSupabaseAdminClient();
   const { data, error } = await supabase
     .from("Segment")
     .select("id,organizationId,name,definition,createdAt,updatedAt")
@@ -87,7 +87,7 @@ export async function createSegment(
   input: { name: string; definition: SegmentDefinitionV1 },
 ) {
   await validateSegmentReferences(organizationId, input.definition);
-  const supabase = getSupabaseAdminClient() as any;
+  const supabase = getSupabaseAdminClient();
   const { data, error } = await supabase
     .from("Segment")
     .insert({
@@ -119,7 +119,7 @@ export async function updateSegment(
   if (input.definition) {
     await validateSegmentReferences(organizationId, input.definition);
   }
-  const supabase = getSupabaseAdminClient() as any;
+  const supabase = getSupabaseAdminClient();
   const { data, error } = await supabase
     .from("Segment")
     .update({
@@ -144,7 +144,7 @@ export async function deleteSegment(organizationId: string, segmentId: string) {
   if (!existing) {
     throw ApiError.notFound("Segment not found");
   }
-  const supabase = getSupabaseAdminClient() as any;
+  const supabase = getSupabaseAdminClient();
   const { error } = await supabase.from("Segment").delete().eq("id", segmentId);
   if (error) {
     throw new Error(`Failed to delete segment: ${error.message}`);
@@ -152,7 +152,7 @@ export async function deleteSegment(organizationId: string, segmentId: string) {
 }
 
 async function fetchCandidateContacts(organizationId: string) {
-  const supabase = getSupabaseAdminClient() as any;
+  const supabase = getSupabaseAdminClient();
   const { data = [], error } = await supabase
     .from("Contact")
     .select(
@@ -164,7 +164,7 @@ async function fetchCandidateContacts(organizationId: string) {
     throw new Error(`Failed to query contacts for segment: ${error.message}`);
   }
   const contacts: ContactWithRelations[] = [];
-  for (const row of data as any[]) {
+  for (const row of data ?? []) {
     const hydrated = await findContactForOrgIncludingArchived(row.id, organizationId);
     if (hydrated && hydrated.deletedAt == null) {
       contacts.push(hydrated);

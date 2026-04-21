@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { CampaignSendJobStatus } from "@/app/generated/prisma/enums";
+import { CampaignSendJobStatus } from "@/lib/enums/canonical";
 
 const { maybeSingleMock, updateSelectMock } = vi.hoisted(() => ({
   maybeSingleMock: vi.fn(),

@@ -1,6 +1,5 @@
-/* eslint-disable @typescript-eslint/no-explicit-any */
 import { randomUUID } from "crypto";
-import type { ContactStatus } from "@/app/generated/prisma/client";
+import type { ContactStatus } from "@/lib/enums/canonical";
 import { ApiError } from "@/lib/api/errors";
 import { getSupabaseAdminClient } from "@/lib/supabase/admin";
 
@@ -30,50 +29,54 @@ async function hydrateContactsWithRelations(
   if (contacts.length === 0) {
     return [];
   }
-  const supabase = getSupabaseAdminClient() as any;
+  const supabase = getSupabaseAdminClient();
   const contactIds = contacts.map((c) => c.id);
 
-  const { data: listRows = [], error: listJoinErr } = await supabase
+  const { data: listRowsRaw, error: listJoinErr } = await supabase
     .from("ContactOnList")
     .select("contactId,listId")
     .in("contactId", contactIds);
   if (listJoinErr) {
     throw new Error(`Failed to load contact list links: ${listJoinErr.message}`);
   }
+  const listRows = listRowsRaw ?? [];
 
-  const { data: tagRows = [], error: tagJoinErr } = await supabase
+  const { data: tagRowsRaw, error: tagJoinErr } = await supabase
     .from("ContactOnTag")
     .select("contactId,tagId")
     .in("contactId", contactIds);
   if (tagJoinErr) {
     throw new Error(`Failed to load contact tag links: ${tagJoinErr.message}`);
   }
+  const tagRows = tagRowsRaw ?? [];
 
-  const listIds = [...new Set(listRows.map((r: any) => r.listId).filter(Boolean))];
+  const listIds = [...new Set(listRows.map((r) => r.listId).filter(Boolean))];
   const listsById = new Map<string, { id: string; name: string }>();
   if (listIds.length > 0) {
-    const { data: lists = [], error: listsErr } = await supabase
+    const { data: listsRaw, error: listsErr } = await supabase
       .from("List")
       .select("id,name")
       .in("id", listIds);
     if (listsErr) {
       throw new Error(`Failed to load lists: ${listsErr.message}`);
     }
+    const lists = listsRaw ?? [];
     for (const row of lists) {
       listsById.set(row.id, { id: row.id, name: row.name });
     }
   }
 
-  const tagIds = [...new Set(tagRows.map((r: any) => r.tagId).filter(Boolean))];
+  const tagIds = [...new Set(tagRows.map((r) => r.tagId).filter(Boolean))];
   const tagsById = new Map<string, { id: string; name: string }>();
   if (tagIds.length > 0) {
-    const { data: tags = [], error: tagsErr } = await supabase
+    const { data: tagsRaw, error: tagsErr } = await supabase
       .from("Tag")
       .select("id,name")
       .in("id", tagIds);
     if (tagsErr) {
       throw new Error(`Failed to load tags: ${tagsErr.message}`);
     }
+    const tags = tagsRaw ?? [];
     for (const row of tags) {
       tagsById.set(row.id, { id: row.id, name: row.name });
     }
@@ -109,7 +112,7 @@ export async function listContactsForOrg(
   opts: { includeArchived: boolean; take: number; cursor?: string },
 ) {
   const { includeArchived, take, cursor } = opts;
-  const supabase = getSupabaseAdminClient() as any;
+  const supabase = getSupabaseAdminClient();
   let query = supabase
     .from("Contact")
     .select(
@@ -131,11 +134,12 @@ export async function listContactsForOrg(
       query = query.lt("createdAt", cursorRow.createdAt);
     }
   }
-  const { data = [], error } = await query;
+  const { data, error } = await query;
   if (error) {
     throw new Error(`Failed to list contacts: ${error.message}`);
   }
-  const rows: ContactBaseRow[] = data.map((row: any) => ({
+  const dataRows = data ?? [];
+  const rows: ContactBaseRow[] = dataRows.map((row) => ({
     ...row,
     deletedAt: row.deletedAt ? new Date(row.deletedAt) : null,
     createdAt: new Date(row.createdAt),
@@ -149,7 +153,7 @@ export async function findContactForOrg(
   organizationId: string,
   opts?: { includeDeleted?: boolean },
 ) {
-  const supabase = getSupabaseAdminClient() as any;
+  const supabase = getSupabaseAdminClient();
   let query = supabase
     .from("Contact")
     .select(
@@ -195,7 +199,7 @@ export async function createContactRow(
     notes?: string | null;
   },
 ) {
-  const supabase = getSupabaseAdminClient() as any;
+  const supabase = getSupabaseAdminClient();
   const nowIso = new Date().toISOString();
   const { data: created, error } = await supabase
     .from("Contact")
@@ -251,7 +255,7 @@ export async function updateContactRow(
   organizationId: string,
   data: Record<string, unknown>,
 ) {
-  const supabase = getSupabaseAdminClient() as any;
+  const supabase = getSupabaseAdminClient();
   const { data: existing } = await supabase
     .from("Contact")
     .select("id")
@@ -279,7 +283,7 @@ export async function updateContactRow(
 }
 
 export async function ensureListInOrg(listId: string, organizationId: string) {
-  const supabase = getSupabaseAdminClient() as any;
+  const supabase = getSupabaseAdminClient();
   const { data } = await supabase
     .from("List")
     .select("id,name")
@@ -290,7 +294,7 @@ export async function ensureListInOrg(listId: string, organizationId: string) {
 }
 
 export async function ensureTagInOrg(tagId: string, organizationId: string) {
-  const supabase = getSupabaseAdminClient() as any;
+  const supabase = getSupabaseAdminClient();
   const { data } = await supabase
     .from("Tag")
     .select("id,name")
@@ -305,7 +309,7 @@ export async function addContactToList(
   listId: string,
   organizationId: string,
 ) {
-  const supabase = getSupabaseAdminClient() as any;
+  const supabase = getSupabaseAdminClient();
   const { data: contact } = await supabase
     .from("Contact")
     .select("id")
@@ -326,7 +330,7 @@ export async function removeContactFromList(
   listId: string,
   organizationId: string,
 ) {
-  const supabase = getSupabaseAdminClient() as any;
+  const supabase = getSupabaseAdminClient();
   const { data: contact } = await supabase
     .from("Contact")
     .select("id")
@@ -349,7 +353,7 @@ export async function addContactToTag(
   tagId: string,
   organizationId: string,
 ) {
-  const supabase = getSupabaseAdminClient() as any;
+  const supabase = getSupabaseAdminClient();
   const { data: contact } = await supabase
     .from("Contact")
     .select("id")
@@ -370,7 +374,7 @@ export async function removeContactFromTag(
   tagId: string,
   organizationId: string,
 ) {
-  const supabase = getSupabaseAdminClient() as any;
+  const supabase = getSupabaseAdminClient();
   const { data: contact } = await supabase
     .from("Contact")
     .select("id")

@@ -1,4 +1,3 @@
-/* eslint-disable @typescript-eslint/no-explicit-any */
 import { getSupabaseAdminClient } from "@/lib/supabase/admin";
 import { tryTwilioEnv, twilioEnvIssues } from "./twilio-env";
 
@@ -23,7 +22,7 @@ export async function evaluateMessagingReadiness(
   reasons.push(...twilioEnvIssues());
 
   let hasSender = false;
-  const supabase = getSupabaseAdminClient() as any;
+  const supabase = getSupabaseAdminClient();
 
   if (opts?.sendingPhoneNumberId?.trim()) {
     const { data: explicit, error } = await supabase

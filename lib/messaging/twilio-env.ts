@@ -1,5 +1,5 @@
 /**
- * Platform Twilio credentials from environment (dotenv loaded via prisma.config / Next).
+ * Platform Twilio credentials from environment (Next.js loads `.env`).
  * Per-organization subaccount secrets are intentionally not in scope for this minimal integration.
  */
 

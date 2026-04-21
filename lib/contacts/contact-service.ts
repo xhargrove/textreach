@@ -1,6 +1,6 @@
 import { ApiError } from "@/lib/api/errors";
 import type { Prisma } from "@/app/generated/prisma/client";
-import { ContactStatus } from "@/app/generated/prisma/enums";
+import type { ContactStatus } from "@/lib/enums/canonical";
 import { normalizeToE164 } from "./phone";
 import type { z } from "zod";
 import {

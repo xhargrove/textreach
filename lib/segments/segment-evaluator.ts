@@ -1,5 +1,5 @@
 import type { Prisma } from "@/app/generated/prisma/client";
-import { ContactStatus } from "@/app/generated/prisma/enums";
+import { ContactStatus } from "@/lib/enums/canonical";
 import type { SegmentClause, SegmentDefinitionV1 } from "./definition-schema";
 
 /**
