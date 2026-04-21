@@ -1,4 +1,6 @@
-// TextReach — canonical data model (organizations, contacts, lists, tags)
+// TextReach — canonical relational model for migrations and Prisma CLI only (`prisma migrate`, Studio).
+// HTTP/runtime data access uses Supabase JS + PostgREST; typings live in `lib/supabase/database.types.ts`.
+// SQL snapshot for hosted Supabase: `supabase/sql/textreach_public_schema.sql` — keep the three aligned on schema changes.
 
 generator client {
   provider = "prisma-client"

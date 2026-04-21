@@ -11,6 +11,10 @@ import {
 } from "@/lib/api/org-api-schemas";
 import { orgApiJson } from "@/lib/api/org-client";
 import { z } from "zod";
+import {
+  CAMPAIGN_AUDIENCE_REQUIRED_MESSAGE,
+  hasAudienceSelection,
+} from "@/lib/campaigns/campaign-audience";
 import type { CampaignDetailDto } from "@/lib/campaigns/types";
 import type { ComposerAudienceOptions } from "./load-campaign-data";
 import {
@@ -178,6 +182,11 @@ export function CampaignComposerClient({
 
   async function estimateRecipients() {
     setError(null);
+    const audience = audiencePayload();
+    if (!hasAudienceSelection(audience)) {
+      setError(CAMPAIGN_AUDIENCE_REQUIRED_MESSAGE);
+      return;
+    }
     setPreviewLoading(true);
     setPreviewCount(null);
     const res = await orgApiJson(
@@ -201,12 +210,8 @@ export function CampaignComposerClient({
       setError("Message body is required.");
       return;
     }
-    const hasAudience =
-      payload.targetListIds.length > 0 ||
-      payload.targetTagIds.length > 0 ||
-      Boolean(payload.targetSegmentId);
-    if (!hasAudience) {
-      setError("Choose at least one list, tag, or segment before sending.");
+    if (!hasAudienceSelection(payload)) {
+      setError(CAMPAIGN_AUDIENCE_REQUIRED_MESSAGE);
       return;
     }
     if (
@@ -374,7 +379,10 @@ export function CampaignComposerClient({
         </h2>
         <p className="mt-1 text-sm text-zinc-500 dark:text-zinc-400">
           Union of selected lists and tags, plus optional segment. Only active,
-          non-archived contacts are counted and messaged.
+          non-archived contacts are counted and messaged.{" "}
+          <span className="text-zinc-700 dark:text-zinc-300">
+            {CAMPAIGN_AUDIENCE_REQUIRED_MESSAGE}
+          </span>
         </p>
 
         <div className="mt-4 grid gap-6 lg:grid-cols-2">

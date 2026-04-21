@@ -9,6 +9,10 @@ import {
   reconcileStuckCampaignLaunch,
 } from "./campaign-launch-execution";
 import {
+  CAMPAIGN_AUDIENCE_REQUIRED_MESSAGE,
+  hasAudienceSelection,
+} from "./campaign-audience";
+import {
   resolveCampaignRecipientContactIds,
   type CampaignTargetSnapshot,
 } from "./resolve-recipients";
@@ -379,12 +383,14 @@ export async function launchCampaign(organizationId: string, campaignId: string)
     throw ApiError.conflict("Only draft campaigns can be launched.");
   }
 
-  const hasTargets =
-    campaign.targetListIds.length > 0 ||
-    campaign.targetTagIds.length > 0 ||
-    Boolean(campaign.targetSegmentId?.trim());
-  if (!hasTargets) {
-    throw ApiError.badRequest("Add at least one list, tag, or segment before launch.");
+  if (
+    !hasAudienceSelection({
+      targetListIds: campaign.targetListIds,
+      targetTagIds: campaign.targetTagIds,
+      targetSegmentId: campaign.targetSegmentId,
+    })
+  ) {
+    throw ApiError.badRequest(CAMPAIGN_AUDIENCE_REQUIRED_MESSAGE);
   }
 
   await validateCampaignTargets(organizationId, {
@@ -500,6 +506,9 @@ export async function previewCampaignRecipientCount(
   organizationId: string,
   targets: CampaignTargetSnapshot,
 ): Promise<{ count: number }> {
+  if (!hasAudienceSelection(targets)) {
+    throw ApiError.badRequest(CAMPAIGN_AUDIENCE_REQUIRED_MESSAGE);
+  }
   const ids = await resolveCampaignRecipientContactIds(organizationId, targets);
   return { count: ids.length };
 }
