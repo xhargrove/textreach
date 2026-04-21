@@ -18,9 +18,7 @@ export default async function DashboardIndexPage() {
     .order("createdAt", { ascending: true })
     .limit(1)
     .maybeSingle();
-  const firstOrganizationId =
-    ((firstMembership as { organizationId: string } | null)?.organizationId ??
-      null);
+  const firstOrganizationId = firstMembership?.organizationId ?? null;
 
   const target = dashboardEntryRedirect({
     userId,

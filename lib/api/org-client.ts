@@ -34,6 +34,7 @@ export async function orgApiJson<T>(
 > {
   const res = await fetch(path, {
     ...init,
+    credentials: "same-origin",
     headers: {
       "Content-Type": "application/json",
       ...init?.headers,

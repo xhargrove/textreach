@@ -65,16 +65,27 @@ export function CampaignComposerClient({
   const [readinessHint, setReadinessHint] = useState<string | null>(null);
 
   useEffect(() => {
+    let cancelled = false;
     void (async () => {
+      const params = new URLSearchParams();
+      const phoneId = sendingPhoneNumberId.trim();
+      if (phoneId) params.set("sendingPhoneNumberId", phoneId);
+      const q = params.toString();
       const r = await orgApiJson(
-        `/api/organizations/${organizationId}/messaging/readiness`,
+        `/api/organizations/${organizationId}/messaging/readiness${q ? `?${q}` : ""}`,
         zMessagingReadinessDto,
       );
-      if (r.ok && !r.data.ready) {
-        setReadinessHint(r.data.reasons.join(" "));
+      if (cancelled) return;
+      if (r.ok) {
+        setReadinessHint(
+          r.data.ready ? null : r.data.reasons.join(" "),
+        );
       }
     })();
-  }, [organizationId]);
+    return () => {
+      cancelled = true;
+    };
+  }, [organizationId, sendingPhoneNumberId]);
 
   const audiencePayload = useCallback(
     () => ({
