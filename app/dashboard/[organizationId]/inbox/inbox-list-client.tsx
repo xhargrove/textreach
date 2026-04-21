@@ -1,0 +1,168 @@
+"use client";
+
+import Link from "next/link";
+import { useCallback, useState } from "react";
+import { orgApiJson } from "@/lib/api/org-client";
+import type { SmsConversationSummaryDto } from "@/lib/inbox/types";
+import {
+  alertErrorClass,
+  btnSecondaryClass,
+  panelClass,
+  tableWrapClass,
+  tdClass,
+  thClass,
+} from "@/app/dashboard/ui";
+
+export type InboxListInitial =
+  | {
+      ok: true;
+      conversations: SmsConversationSummaryDto[];
+      nextCursor?: string;
+    }
+  | { ok: false; error: string };
+
+type Props = {
+  organizationId: string;
+  initial: InboxListInitial;
+};
+
+export function InboxListClient({ organizationId, initial }: Props) {
+  const [rows, setRows] = useState<SmsConversationSummaryDto[]>(
+    initial.ok ? initial.conversations : [],
+  );
+  const [nextCursor, setNextCursor] = useState<string | undefined>(
+    initial.ok ? initial.nextCursor : undefined,
+  );
+  const [loading, setLoading] = useState(false);
+  const [error, setError] = useState<string | null>(
+    initial.ok ? null : initial.error,
+  );
+
+  const basePath = `/api/organizations/${organizationId}/conversations`;
+  const dashBase = `/dashboard/${organizationId}/inbox`;
+
+  const load = useCallback(
+    async (opts: { cursor?: string; replace: boolean }) => {
+      setLoading(true);
+      setError(null);
+      const qs = new URLSearchParams();
+      qs.set("limit", "50");
+      if (opts.cursor) qs.set("cursor", opts.cursor);
+      const res = await orgApiJson<{
+        conversations: SmsConversationSummaryDto[];
+        nextCursor?: string;
+      }>(`${basePath}?${qs}`);
+      setLoading(false);
+      if (!res.ok) {
+        setError(`${res.error.code}: ${res.error.message}`);
+        return;
+      }
+      if (opts.replace) {
+        setRows(res.data.conversations);
+      } else {
+        setRows((prev) => [...prev, ...res.data.conversations]);
+      }
+      setNextCursor(res.data.nextCursor);
+    },
+    [basePath],
+  );
+
+  return (
+    <div className="space-y-6">
+      <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
+        <h1 className="text-2xl font-semibold text-zinc-900 dark:text-zinc-50">
+          Inbox
+        </h1>
+        <Link
+          href={`/dashboard/${organizationId}/contacts`}
+          className={btnSecondaryClass}
+        >
+          Contacts
+        </Link>
+      </div>
+
+      {error ? (
+        <div className={alertErrorClass} role="alert">
+          {error}
+        </div>
+      ) : null}
+
+      <div className={panelClass}>
+        <div className={tableWrapClass}>
+          <table className="min-w-full border-collapse">
+            <thead>
+              <tr>
+                <th className={thClass}>From</th>
+                <th className={thClass}>Preview</th>
+                <th className={thClass}>Updated</th>
+                <th className={thClass} />
+              </tr>
+            </thead>
+            <tbody>
+              {rows.length === 0 ? (
+                <tr>
+                  <td className={tdClass} colSpan={4}>
+                    No conversations yet. Inbound SMS to a configured sending
+                    number will appear here.
+                  </td>
+                </tr>
+              ) : (
+                rows.map((c) => (
+                  <tr key={c.id}>
+                    <td className={tdClass}>
+                      <Link
+                        href={`${dashBase}/${c.id}`}
+                        className="font-medium text-zinc-900 hover:underline dark:text-zinc-100"
+                      >
+                        {c.contactDisplay ?? c.participantPhoneE164}
+                      </Link>
+                      <p className="font-mono text-xs text-zinc-500">
+                        {c.participantPhoneE164}
+                      </p>
+                    </td>
+                    <td className={tdClass}>
+                      {c.lastMessagePreview ? (
+                        <span className="line-clamp-2 text-sm text-zinc-700 dark:text-zinc-300">
+                          {c.lastMessagePreview.direction === "OUTBOUND"
+                            ? "You: "
+                            : ""}
+                          {c.lastMessagePreview.body}
+                        </span>
+                      ) : (
+                        "—"
+                      )}
+                    </td>
+                    <td className={`${tdClass} font-mono text-xs`}>
+                      {new Date(c.updatedAt).toLocaleString()}
+                    </td>
+                    <td className={tdClass}>
+                      <Link
+                        href={`${dashBase}/${c.id}`}
+                        className="text-sm text-zinc-600 underline dark:text-zinc-400"
+                      >
+                        Open
+                      </Link>
+                    </td>
+                  </tr>
+                ))
+              )}
+            </tbody>
+          </table>
+        </div>
+
+        {nextCursor ? (
+          <div className="mt-4">
+            <button
+              type="button"
+              className={btnSecondaryClass}
+              disabled={loading}
+              onClick={() => void load({ cursor: nextCursor, replace: false })}
+            >
+              {loading ? "Loading…" : "Load more"}
+            </button>
+          </div>
+        ) : null}
+      </div>
+    </div>
+  );
+}

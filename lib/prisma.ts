@@ -1,0 +1,25 @@
+import { PrismaPg } from "@prisma/adapter-pg";
+import { Pool } from "pg";
+import { PrismaClient } from "@/app/generated/prisma/client";
+
+const globalForPrisma = globalThis as unknown as {
+  prisma?: PrismaClient;
+  pgPool?: Pool;
+};
+
+function createPrismaClient(): PrismaClient {
+  const connectionString = process.env.DATABASE_URL;
+  if (!connectionString) {
+    throw new Error("DATABASE_URL must be set to use the database client.");
+  }
+
+  if (!globalForPrisma.pgPool) {
+    globalForPrisma.pgPool = new Pool({ connectionString });
+  }
+
+  const adapter = new PrismaPg(globalForPrisma.pgPool);
+  return new PrismaClient({ adapter });
+}
+
+export const prisma: PrismaClient =
+  globalForPrisma.prisma ?? (globalForPrisma.prisma = createPrismaClient());
