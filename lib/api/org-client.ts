@@ -32,13 +32,20 @@ export async function orgApiJson<T>(
   | { ok: true; status: number; data: T }
   | { ok: false; status: number; error: ApiErrorBody["error"] }
 > {
+  const method = (init?.method ?? "GET").toUpperCase();
+  const headers = new Headers(init?.headers as HeadersInit | undefined);
+  if (
+    method !== "GET" &&
+    method !== "HEAD" &&
+    !headers.has("Content-Type")
+  ) {
+    headers.set("Content-Type", "application/json");
+  }
+
   const res = await fetch(path, {
     ...init,
     credentials: "same-origin",
-    headers: {
-      "Content-Type": "application/json",
-      ...init?.headers,
-    },
+    headers,
   });
 
   let body: unknown;

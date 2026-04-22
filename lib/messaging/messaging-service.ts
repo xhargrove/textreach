@@ -1,5 +1,17 @@
 import { ApiError } from "@/lib/api/errors";
 import { normalizeToE164 } from "@/lib/contacts/phone";
+
+function throwIfPostgresUniqueViolation(
+  error: { code?: string; message?: string } | null,
+  conflictMessage: string,
+): void {
+  if (!error) return;
+  const code = error.code;
+  const msg = error.message ?? "";
+  if (code === "23505" || msg.includes("duplicate key") || msg.includes("unique constraint")) {
+    throw ApiError.conflict(conflictMessage);
+  }
+}
 import { getSupabaseAdminClient } from "@/lib/supabase/admin";
 import { evaluateMessagingReadiness } from "./messaging-readiness";
 import { getTwilioRestClient } from "./twilio-client";
@@ -182,6 +194,10 @@ export async function createSendingPhoneNumber(
     )
     .single();
   if (error) {
+    throwIfPostgresUniqueViolation(
+      error,
+      "This phone number is already registered as a sending number (E.164 must be unique).",
+    );
     throw new Error(`Failed to create sending phone number: ${error.message}`);
   }
   return phoneToDto(row);
@@ -253,6 +269,10 @@ export async function updateSendingPhoneNumber(
     })
     .eq("id", phoneNumberId);
   if (updateError) {
+    throwIfPostgresUniqueViolation(
+      updateError,
+      "This phone number is already registered as a sending number (E.164 must be unique).",
+    );
     throw new Error(`Failed to update sending phone number: ${updateError.message}`);
   }
 

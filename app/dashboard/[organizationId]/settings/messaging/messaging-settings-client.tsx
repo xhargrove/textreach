@@ -230,8 +230,9 @@ export function MessagingSettingsClient({
           Sending phone numbers
         </h2>
         <p className="mt-1 text-sm text-zinc-500 dark:text-zinc-400">
-          Use E.164 format (e.g. +15551234567). Mark one as default for campaigns that don’t pick a
-          specific sender.
+          Use the same number as in Twilio. E.164 like <span className="font-mono">+15551234567</span>{" "}
+          or 10-digit US (we normalize to +1…). Mark one as default for campaigns that don’t pick a
+          specific sender. Each E.164 can only exist once in the whole system.
         </p>
 
         {phones.length === 0 ? (
