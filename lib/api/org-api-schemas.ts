@@ -109,6 +109,33 @@ export const zMessagingReadinessDto = z.object({
   reasons: z.array(z.string()),
 });
 
+export const zMessagingProfileDto = z.object({
+  messagingServiceSid: z.string().nullable(),
+});
+
+export const zSendingPhoneNumberDto = z.object({
+  id: z.string(),
+  organizationId: z.string(),
+  e164: z.string(),
+  label: z.string().nullable(),
+  twilioSid: z.string().nullable(),
+  isDefault: z.boolean(),
+  createdAt: z.string(),
+  updatedAt: z.string(),
+});
+
+export const zMessagingProfileResponse = z.object({
+  profile: zMessagingProfileDto,
+});
+
+export const zPhoneNumbersListResponse = z.object({
+  phoneNumbers: z.array(zSendingPhoneNumberDto),
+});
+
+export const zPhoneMutationResponse = z.object({
+  phoneNumber: zSendingPhoneNumberDto,
+});
+
 export const zPaginatedContacts = z.object({
   contacts: z.array(zContactDto),
   nextCursor: z.string().optional().nullable(),

@@ -69,6 +69,12 @@ export default async function DashboardOrganizationLayout({
               Inbox
             </Link>
             <Link
+              href={`${base}/settings/messaging`}
+              className="text-zinc-900 underline-offset-4 hover:underline dark:text-zinc-100"
+            >
+              SMS settings
+            </Link>
+            <Link
               href="/"
               className="text-zinc-500 hover:text-zinc-800 dark:hover:text-zinc-200"
             >
