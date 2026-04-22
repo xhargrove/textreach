@@ -10,6 +10,14 @@ Multi-tenant SMS workspace: **contacts**, **CSV import**, **campaigns** (queue-b
 
 Copy `.env.example` to `.env` (set Supabase URL, publishable key, and service role key), apply the SQL schema in `supabase/sql/textreach_public_schema.sql` to your Supabase project (SQL Editor), then `npm run dev`. Create an account at `/auth/sign-up`, then navigate to `/dashboard/<organizationId>/contacts`.
 
+### Production deploy (checklist)
+
+1. **Env**: `NEXT_PUBLIC_SUPABASE_*`, `SUPABASE_SERVICE_ROLE_KEY`, Twilio (`TWILIO_ACCOUNT_SID`, `TWILIO_AUTH_TOKEN`), optional `TWILIO_WEBHOOK_BASE_URL` for stable inbound signature validation.
+2. **Database**: run migrations against prod (`npm run db:migrate` / `prisma migrate deploy`) so schema matches `supabase/sql/textreach_public_schema.sql`.
+3. **Campaign worker**: set `CAMPAIGN_SEND_WORKER_SECRET` for manual/authenticated POST; on **Vercel**, add `CRON_SECRET` (Vercel Cron sends `Authorization: Bearer <CRON_SECRET>`). Repo includes `vercel.json` cron every 2 minutes—adjust schedule if needed.
+4. **Twilio**: set the phone number webhook to `https://<your-domain>/api/webhooks/twilio/sms`.
+5. **Smoke test**: sign in, configure org messaging/sending number, send a test campaign, confirm worker runs and inbound replies appear in inbox.
+
 ## Getting Started
 
 First, run the development server:
@@ -41,6 +49,4 @@ You can check out [the Next.js GitHub repository](https://github.com/vercel/next
 
 ## Deploy on Vercel
 
-The easiest way to deploy your Next.js app is to use the [Vercel Platform](https://vercel.com/new?utm_medium=default-template&filter=next.js&utm_source=create-next-app&utm_campaign=create-next-app-readme) from the creators of Next.js.
-
-Check out our [Next.js deployment documentation](https://nextjs.org/docs/app/building-your-application/deploying) for more details.
+Link the repo and deploy; finish the **Production deploy** checklist above. See [Next.js on Vercel](https://nextjs.org/docs/app/building-your-application/deploying).
