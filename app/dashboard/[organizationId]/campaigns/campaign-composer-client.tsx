@@ -288,22 +288,20 @@ export function CampaignComposerClient({
 
       {readinessHint ? (
         <div
-          className="rounded-lg border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-900 dark:border-amber-900 dark:bg-amber-950/40 dark:text-amber-200"
+          className="rounded-lg border border-amber-200 bg-amber-50 px-4 py-3 text-sm leading-relaxed text-amber-900 dark:border-amber-900 dark:bg-amber-950/40 dark:text-amber-200"
           role="status"
         >
           <p>
-            Messaging may not be ready: {readinessHint}
-          </p>
-          <p className="mt-2">
+            <span className="font-semibold">Messaging isn’t ready yet.</span>{" "}
+            {readinessHint}{" "}
             <Link
               href={`${dashBase}/settings/messaging`}
               className="font-medium underline underline-offset-2"
             >
-              Open SMS sending settings
+              SMS sending settings
             </Link>
-            {" "}
-            to add a Messaging Service SID (MG…), register sending numbers, or mark a default “From”
-            number — or pick a sender below for this campaign.
+            {" · "}Or choose a sender under{" "}
+            <span className="font-medium">Sender</span> below.
           </p>
         </div>
       ) : null}
