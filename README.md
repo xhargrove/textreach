@@ -18,6 +18,8 @@ Copy `.env.example` to `.env` (set Supabase URL, publishable key, and service ro
 4. **Twilio**: set the phone number webhook to `https://<your-domain>/api/webhooks/twilio/sms`.
 5. **Smoke test**: sign in, configure org messaging/sending number, send a test campaign, confirm worker runs and inbound replies appear in inbox.
 
+**Engineering handoff** (architecture, tenancy, env, backlog for a tech team): [`docs/HANDOFF.md`](docs/HANDOFF.md).
+
 ## Getting Started
 
 First, run the development server:
