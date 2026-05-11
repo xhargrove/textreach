@@ -185,7 +185,7 @@ Authoritative comments: **`.env.example`**.
 
 **P0 — Production hardening**
 
-- [ ] End-to-end smoke on staging: signup → SMS settings → campaign → inbound reply → worker logs clean.
+- [ ] End-to-end staging smoke: follow **`docs/STAGING_SMOKE_TEST_CHECKLIST.md`** (signup → SMS settings → campaign → worker → outbound/inbound → inbox).
 - [ ] Confirm Twilio signature URL matches deployed URL (`TWILIO_WEBHOOK_BASE_URL` if proxies alter host).
 - [ ] Alerts/logs for worker failures, webhook 4xx/5xx, campaign `FAILED`.
 
