@@ -4,6 +4,14 @@ Document for a tech team continuing development and operations. Last oriented to
 
 ---
 
+## Canonical repository root
+
+The **only** application tree is at the **repository root**: `package.json`, `app/`, `lib/`, `proxy.ts`, `prisma/`, `tests/`, `docs/`, `supabase/`, and `vercel.json`. Next.js resolves routes from **`app/` next to `package.json`** — not from any subdirectory named `textreach/`.
+
+If you ever see a nested **`textreach/textreach/`** (or `./textreach/` containing a full duplicate project with its own `.git`), that was **not** intentional: delete that folder locally. The parent repo includes **`.gitignore` rule `/textreach/`** so an accidental nested copy is less likely to be committed. This repo does **not** use a git submodule for the app — everything ships from the root.
+
+---
+
 ## 1. Product snapshot
 
 **What ships today**

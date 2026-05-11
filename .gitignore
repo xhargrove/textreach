@@ -24,6 +24,9 @@
 .DS_Store
 *.pem
 
+# Accidental nested clone/copy at repo root (canonical tree is `.`, not `./textreach/`)
+/textreach/
+
 # debug
 npm-debug.log*
 yarn-debug.log*
