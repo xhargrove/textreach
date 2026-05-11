@@ -89,6 +89,11 @@ Authoritative comments: **`.env.example`**.
 
 **Inbound webhook signing**: optional stable origin **`TWILIO_WEBHOOK_BASE_URL`** — see `lib/inbox/twilio-sms-webhook.ts` and `.env.example`.
 
+**Local development-only — `DEV_IMPERSONATE_USER_ID`**
+
+- Documented in **`.env.example`**. When set to an existing app **`User.id`** (`User` table primary key), that id is returned as the logged-in user **only if** no Supabase session resolves — and **only** when all of the following hold: `NODE_ENV === "development"`, **not** `VERCEL_ENV === "production"` or `"preview"`, and **not** during `NEXT_PHASE === "phase-production-build"`.
+- Used to exercise dashboard/org APIs locally without a browser session. **Never** enable in shared or production-like environments.
+
 ---
 
 ## 5. Architecture map
@@ -128,6 +133,20 @@ Authoritative comments: **`.env.example`**.
 - **Runtime typings for PostgREST**: `lib/supabase/database.types.ts` — keep aligned with `supabase/sql/textreach_public_schema.sql` and `prisma/schema.prisma`.
 - Prisma schema header documents **SQL ↔ Prisma ↔ hand types** relationship.
 
+### 5.6 Auth session resolution (`lib/auth/session.ts`)
+
+**Resolution order** (`getServerSessionUserId()` — used by dashboard Server Components and indirectly by APIs):
+
+1. Build a Supabase **cookie/session** client via `getSupabaseServerClient()` and read `auth.getUser()` / `auth.getSession()`.
+2. Map the Supabase auth user to an app **`User`** row: prefer **`supabaseAuthUserId`**, then fall back to **email** (case-normalized).
+3. **Self-heal**: if a Supabase auth user exists but **no** `User` row matches, the code **inserts** a new `User` via **`getSupabaseAdminClient()`** (service role) using auth id, email, and `user_metadata.name`, then returns the new id. This fixes mapping drift (e.g. auth created outside the normal register flow) but means **any valid Supabase session can materialize an app user** — review with security/product before tightening.
+4. If there is still no authenticated user, **`DEV_IMPERSONATE_USER_ID`** is consulted (see §4).
+
+**`getSessionUserId(request)` and Route Handlers**
+
+- **`requireOrganizationMember`** calls **`getSessionUserId(request)`**, but the implementation **ignores the `Request` argument** (`void _request`) and calls **`getServerSessionUserId()`** instead.
+- Identity therefore comes from **Next.js server cookie state** (`cookies()` inside `getSupabaseServerClient()`), not from headers/body on the passed `Request` object. In normal App Router route handlers this matches the incoming request’s cookies; the signature is **misleading** for code readers — do not assume cross-request isolation from the `Request` parameter alone.
+
 ---
 
 ## 6. Security & compliance notes (for the team)
@@ -136,6 +155,7 @@ Authoritative comments: **`.env.example`**.
 2. **RLS**: not deployed; defense-in-depth would require policies + moving sensitive reads/writes off service role where feasible.
 3. **Registration**: no rate limiting in-app — consider edge/WAF or Supabase/auth policies before public launch.
 4. **Secrets**: never expose service role or worker secrets to the browser; only `NEXT_PUBLIC_*` is client-visible.
+5. **Session self-heal** (§5.6): understand when app `User` rows are auto-created from Supabase Auth; **`DEV_IMPERSONATE_USER_ID`** must stay dev-only (§4).
 
 ---
 
@@ -201,6 +221,7 @@ Authoritative comments: **`.env.example`**.
 | Middleware / env gate | `proxy.ts`, `lib/env/deployment.ts` |
 | Supabase clients | `lib/supabase/admin.ts`, `server.ts`, `browser.ts`, `config.ts` |
 | Org membership | `lib/auth/require-org-member.ts`, `org-membership.ts` |
+| Auth session (cookies, self-heal, dev impersonation) | `lib/auth/session.ts` |
 | Campaign worker route | `app/api/worker/campaign-send-jobs/route.ts` |
 | Twilio inbound | `app/api/webhooks/twilio/sms/route.ts`, `lib/inbox/twilio-sms-webhook.ts` |
 | SQL snapshot | `supabase/sql/textreach_public_schema.sql` |
