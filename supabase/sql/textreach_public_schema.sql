@@ -314,6 +314,10 @@ CREATE INDEX "CampaignSendJob_campaignId_idx" ON "CampaignSendJob"("campaignId")
 CREATE INDEX "CampaignSendJob_status_createdAt_idx" ON "CampaignSendJob"("status", "createdAt");
 
 -- CreateIndex
+-- At most one active (PENDING or RUNNING) job per campaign — prevents duplicate concurrent send work.
+CREATE UNIQUE INDEX "CampaignSendJob_active_campaign_unique" ON "CampaignSendJob" ("campaignId") WHERE status IN ('PENDING', 'RUNNING');
+
+-- CreateIndex
 CREATE INDEX "CampaignStatusTransition_campaignId_idx" ON "CampaignStatusTransition"("campaignId");
 
 -- CreateIndex

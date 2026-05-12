@@ -1,8 +1,10 @@
 /**
  * Auth for `GET`/`POST` /api/worker/campaign-send-jobs.
- * - `CAMPAIGN_SEND_WORKER_SECRET`: manual/cron POST (e.g. external schedulers).
- * - `CRON_SECRET`: Vercel Cron sends `Authorization: Bearer <CRON_SECRET>` (see Vercel cron docs).
+ * - **Both secrets set:** `GET` (Vercel Cron) must use `CRON_SECRET`; `POST` (manual / external schedulers) must use `CAMPAIGN_SEND_WORKER_SECRET`.
+ * - **Only one secret set:** that token is accepted on **both** verbs so single-secret deploys keep working.
  */
+export type CampaignWorkerAuthMode = "cron" | "manual";
+
 export function isCampaignWorkerConfigured(): boolean {
   return Boolean(
     process.env.CAMPAIGN_SEND_WORKER_SECRET?.trim() ||
@@ -10,12 +12,23 @@ export function isCampaignWorkerConfigured(): boolean {
   );
 }
 
-export function isCampaignWorkerAuthorized(request: Request): boolean {
-  const auth = request.headers.get("authorization")?.trim();
-  if (!auth?.startsWith("Bearer ")) return false;
-  const token = auth.replace(/^Bearer\s+/i, "").trim();
+export function isCampaignWorkerAuthorized(
+  request: Request,
+  mode: CampaignWorkerAuthMode,
+): boolean {
+  const raw = request.headers.get("authorization")?.trim();
+  if (!raw) return false;
+  const m = /^Bearer\s+(.+)$/i.exec(raw);
+  if (!m) return false;
+  const token = m[1].trim();
   const workerSecret = process.env.CAMPAIGN_SEND_WORKER_SECRET?.trim();
   const cronSecret = process.env.CRON_SECRET?.trim();
+
+  if (cronSecret && workerSecret) {
+    if (mode === "cron") return token === cronSecret;
+    return token === workerSecret;
+  }
+
   if (workerSecret && token === workerSecret) return true;
   if (cronSecret && token === cronSecret) return true;
   return false;

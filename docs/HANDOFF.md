@@ -8,7 +8,9 @@ Document for a tech team continuing development and operations. Last oriented to
 
 The **only** application tree is at the **repository root**: `package.json`, `app/`, `lib/`, `proxy.ts`, `prisma/`, `tests/`, `docs/`, `supabase/`, and `vercel.json`. Next.js resolves routes from **`app/` next to `package.json`** — not from any subdirectory named `textreach/`.
 
-If you ever see a nested **`textreach/textreach/`** (or `./textreach/` containing a full duplicate project with its own `.git`), that was **not** intentional: delete that folder locally. The parent repo includes **`.gitignore` rule `/textreach/`** so an accidental nested copy is less likely to be committed. This repo does **not** use a git submodule for the app — everything ships from the root.
+If a nested **`./textreach/`** folder appears locally with a full duplicate app (sometimes including its own `.git`), **delete it**. **`.gitignore`** includes **`/textreach/`** so that path is not committed. This repo does **not** use a git submodule for the app — everything ships from the root.
+
+Rolling production readiness: [`docs/PRODUCTION_READINESS_AUDIT.md`](PRODUCTION_READINESS_AUDIT.md). Launch tasks: [`docs/LAUNCH_EXECUTION_CHECKLIST.md`](LAUNCH_EXECUTION_CHECKLIST.md).
 
 ---
 
@@ -20,7 +22,7 @@ If you ever see a nested **`textreach/textreach/`** (or `./textreach/` containin
 - **Multi-tenant CRM-lite**: contacts, lists, tags, CSV import, segments (saved definitions).
 - **Campaigns**: draft → launch → `CampaignSendJob` queue; outbound SMS via Twilio; readiness checks (env + org sender config).
 - **Inbox**: inbound Twilio webhook → conversations/messages (signature-validated).
-- **Dashboard**: org-scoped UI under `/dashboard/[organizationId]/…`; **SMS settings** at `/dashboard/[organizationId]/settings/messaging` (Messaging Service SID `MG…`, sending numbers, default sender).
+- **Dashboard**: org-scoped UI under `/dashboard/[organizationId]/…`; **Lists** & **Tags** index pages; **SMS settings** at `/dashboard/[organizationId]/settings/messaging` (Messaging Service SID `MG…`, sending numbers, default sender).
 
 **What “done” still depends on**
 
@@ -48,6 +50,8 @@ If you ever see a nested **`textreach/textreach/`** (or `./textreach/` containin
 
 ## 3. Local setup
 
+**Primary onboarding** for clone → run → deploy lives in the repo **[`README.md`](../README.md)** at the root. This section stays as a quick pointer for engineers already reading the handoff.
+
 ```bash
 cp .env.example .env
 # Fill Supabase URL, publishable (or anon) key, service role key.
@@ -71,23 +75,29 @@ npm test
 npm run build
 ```
 
+Pull requests: see `.github/workflows/ci.yml` for the automated run.
+
 ---
 
 ## 4. Environment variables
 
 Authoritative comments: **`.env.example`**.
 
-**Required for production app boot** (middleware): Supabase URL, publishable or anon key, **service role** key — see `lib/env/deployment.ts` + `proxy.ts`.
+**Required for production app boot** (middleware): Supabase URL, publishable or anon key, **service role** key — see `lib/env/deployment.ts` + `proxy.ts`. Missing any of these throws on the first matched request with a structured `console.error` payload.
 
-**Twilio**: `TWILIO_ACCOUNT_SID`, `TWILIO_AUTH_TOKEN`. Missing Twilio → **warn** in prod (SMS paths fail until configured), not a global boot failure.
+**Client vs server**: read `NEXT_PUBLIC_*` from **`lib/supabase/env-public.ts`** (safe for browser bundles). Use **`lib/supabase/config.ts`** only on the server for `SUPABASE_SERVICE_ROLE_KEY`; session/browser helpers import `env-public` so the service role is not bundled for the client.
+
+**Twilio**: `TWILIO_ACCOUNT_SID`, `TWILIO_AUTH_TOKEN`. Missing Twilio → **warn once** in prod (SMS paths fail until configured), not a global boot failure.
+
+**Inbound webhook signing**: optional stable origin **`TWILIO_WEBHOOK_BASE_URL`**. If unset → **warn once** in prod (handler falls back to request URL / Host); see `lib/inbox/twilio-sms-webhook.ts`.
 
 **Campaign worker**
 
 - `CAMPAIGN_SEND_WORKER_SECRET` — `Authorization: Bearer …` for manual/external **POST** (optional JSON `{ "maxJobs": number }`).
 - **`CRON_SECRET`** — Vercel Cron sends **GET** with `Authorization: Bearer <CRON_SECRET>` (see `vercel.json`).
+- When **both** env vars are set, **`GET` accepts only `CRON_SECRET`** and **`POST` only `CAMPAIGN_SEND_WORKER_SECRET`** (see `lib/worker/campaign-worker-auth.ts`). With a **single** secret configured, it is accepted on both verbs.
+- If **neither** secret is set → **warn once** in prod (queue may rely on launch `after()` only).
 - Route: `app/api/worker/campaign-send-jobs/route.ts`; auth helpers: `lib/worker/campaign-worker-auth.ts`.
-
-**Inbound webhook signing**: optional stable origin **`TWILIO_WEBHOOK_BASE_URL`** — see `lib/inbox/twilio-sms-webhook.ts` and `.env.example`.
 
 **Local development-only — `DEV_IMPERSONATE_USER_ID`**
 
@@ -111,7 +121,7 @@ Authoritative comments: **`.env.example`**.
 ### 5.2 Data access model
 
 - **`getSupabaseAdminClient()`** (`lib/supabase/admin.ts`): service role — **bypasses RLS**. All org routes must enforce tenancy before reads/writes.
-- **`getSupabaseServerClient()`** (`lib/supabase/server.ts`): cookie/session client (publishable key) — suitable for user-scoped work if you move toward RLS later.
+- **`getSupabaseServerClient()`** (`lib/supabase/server.ts`): cookie/session client (publishable key). Used for **Auth session APIs** today; tenant **table** access via this client needs **RLS** before it can replace admin safely — see **`docs/supabase-client-audit.md`** (per-call classification).
 
 ### 5.3 Tenancy enforcement
 
@@ -126,12 +136,15 @@ Authoritative comments: **`.env.example`**.
 - Launch / readiness: `lib/campaigns/campaign-service.ts`, `lib/messaging/messaging-readiness.ts`.
 - Audience rule (shared UI + API): `lib/campaigns/campaign-audience.ts`.
 - Twilio send path: `lib/messaging/messaging-service.ts`.
+- **Inbound webhook** (`POST /api/webhooks/twilio/sms`): parses `application/x-www-form-urlencoded`; validates **`X-Twilio-Signature`** with `twilio.validateRequest` against URL from **`TWILIO_WEBHOOK_BASE_URL`** (scheme+host) + pathname/search from **`request.url`** — **not** from spoofable `X-Forwarded-*` headers (`lib/inbox/twilio-sms-webhook.ts`). Structured JSON logs: **`lib/inbox/twilio-inbound-log.ts`** (`TwilioInboundLogEvents`) — **never** log SMS **`Body`**. **`processTwilioInboundSms`** dedupes by **`MessageSid`**, resolves org by **`To`** → `SendingPhoneNumber.e164`, upserts **`SmsConversation`** (`organizationId` + `participantPhoneE164`), inserts **`SmsConversationMessage`**. Ambiguous **`To`** (multiple rows — should not happen if DB unique holds) → **503** + structured log so Twilio retries; missing **`To`** route → **200** empty TwiML (accept-and-drop); invalid **`From`/`To`** normalization → **200** drop; persist failure → **500**.
 - Worker batch: `lib/campaigns/campaign-send-job-service.ts`.
 
 ### 5.5 Types & schema drift
 
-- **Runtime typings for PostgREST**: `lib/supabase/database.types.ts` — keep aligned with `supabase/sql/textreach_public_schema.sql` and `prisma/schema.prisma`.
-- Prisma schema header documents **SQL ↔ Prisma ↔ hand types** relationship.
+- **Authoritative checklist:** [`docs/SCHEMA_SYNC.md`](./SCHEMA_SYNC.md) — source-of-truth layering, drift notes, and commands (`npm run db:schema:validate`, `npm run db:schema:check`).
+- **RLS roadmap:** [`docs/RLS_MIGRATION_PLAN.md`](./RLS_MIGRATION_PLAN.md) — phased Postgres row-level security, policy sketches, migration order, app refactors, tests (Postgres RLS is not enabled in-repo today).
+- **Production logs / alerting:** [`docs/OBSERVABILITY.md`](./OBSERVABILITY.md) — JSON log events (`lib/observability/production-log.ts`), Twilio webhook HTTP outcomes, campaign worker, messaging failures (no message bodies in logs).
+- **Runtime typings for PostgREST:** `lib/supabase/database.types.ts` — keep aligned with `supabase/sql/textreach_public_schema.sql` and `prisma/schema.prisma` (or regenerate via Supabase CLI per SCHEMA_SYNC).
 
 ### 5.6 Auth session resolution (`lib/auth/session.ts`)
 
@@ -163,7 +176,7 @@ Authoritative comments: **`.env.example`**.
 
 - **`vercel.json`**: cron → `GET /api/worker/campaign-send-jobs` every 2 minutes (tune as needed).
 - Set **`CRON_SECRET`** in Vercel project env (matches cron `Authorization` bearer).
-- README **Production deploy** checklist: env, migrations, worker, Twilio webhook URL, smoke test.
+- Root **[`README.md`](../README.md)** **Deployment checklist**: env, migrations, worker, Twilio webhook URL, smoke test.
 
 ---
 
@@ -177,7 +190,8 @@ Authoritative comments: **`.env.example`**.
 | `tests/worker-route.test.ts`, `tests/campaign-worker-auth.test.ts` | Worker auth (GET/POST, secrets) |
 | `tests/campaign-audience.test.ts` | Audience required for preview |
 | `tests/deployment-env.test.ts` | Production Supabase env assert |
-| Others | Campaign send, Twilio pieces, imports, etc. |
+| `tests/twilio-webhook-and-inbound.test.ts`, `tests/twilio-inbound-webhook-route.test.ts` | Inbound URL derivation, routing/idempotency, signature + HTTP route |
+| Others | Campaign send, imports, etc. |
 
 ---
 
@@ -198,12 +212,11 @@ Authoritative comments: **`.env.example`**.
 **P2 — Product / DX**
 
 - [ ] Automate `database.types.ts` from Supabase CLI when project is linked (`supabase gen types`).
-- [ ] CI workflow: lint, `tsc`, `vitest`, `build` on PRs.
 - [ ] Optional: admin tooling, billing, richer RBAC (beyond OWNER/ADMIN/MEMBER).
 
 **P3 — Cleanup**
 
-- [ ] Trim generic `README.md` boilerplate if you want a single public-facing doc; keep this handoff updated.
+- [ ] Keep root `README.md` accurate for onboarding; expand **this** handoff only when operational/architecture depth changes.
 
 ---
 
@@ -219,11 +232,15 @@ Authoritative comments: **`.env.example`**.
 | Topic | Path |
 |--------|------|
 | Middleware / env gate | `proxy.ts`, `lib/env/deployment.ts` |
-| Supabase clients | `lib/supabase/admin.ts`, `server.ts`, `browser.ts`, `config.ts` |
+| Supabase clients | `lib/supabase/admin.ts`, `server.ts`, `browser.ts`, `config.ts`; audit: `docs/supabase-client-audit.md` |
 | Org membership | `lib/auth/require-org-member.ts`, `org-membership.ts` |
 | Auth session (cookies, self-heal, dev impersonation) | `lib/auth/session.ts` |
 | Campaign worker route | `app/api/worker/campaign-send-jobs/route.ts` |
-| Twilio inbound | `app/api/webhooks/twilio/sms/route.ts`, `lib/inbox/twilio-sms-webhook.ts` |
+| Twilio inbound | `app/api/webhooks/twilio/sms/route.ts`, `lib/inbox/twilio-sms-webhook.ts`, `lib/inbox/twilio-inbound-log.ts`, `lib/inbox/sms-inbox-service.ts` (`processTwilioInboundSms`) |
+| Launch checklist | `docs/LAUNCH_EXECUTION_CHECKLIST.md` |
+| Production readiness audit | `docs/PRODUCTION_READINESS_AUDIT.md` |
+| RLS Phase 0 draft (not applied) | `docs/migrations_draft/rls_phase0_user_org_membership.sql`, `docs/migrations_draft/README.md` |
+| Membership + server client | `docs/MEMBERSHIP_SERVER_CLIENT.md` |
 | SQL snapshot | `supabase/sql/textreach_public_schema.sql` |
 
 ---

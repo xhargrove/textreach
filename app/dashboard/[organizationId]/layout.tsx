@@ -1,10 +1,11 @@
 import Link from "next/link";
 import { redirect } from "next/navigation";
 import type { ReactNode } from "react";
+import { SignOutButton } from "@/app/dashboard/sign-out-button";
 import { resolveDashboardOrgShellAccess } from "@/lib/auth/dashboard-org-shell";
+import { fetchOrganizationDisplayName } from "@/lib/auth/fetch-organization-display";
 import { verifyOrgMembership } from "@/lib/auth/org-membership";
 import { getServerSessionUserId } from "@/lib/auth/session";
-import { SignOutButton } from "@/app/dashboard/sign-out-button";
 
 export default async function DashboardOrganizationLayout({
   children,
@@ -29,6 +30,12 @@ export default async function DashboardOrganizationLayout({
   if (access.kind === "redirect_not_member") {
     redirect(access.href);
   }
+
+  const organizationDisplayName =
+    userId && isMember
+      ? await fetchOrganizationDisplayName(organizationId)
+      : null;
+
   const base = `/dashboard/${organizationId}`;
 
   return (
@@ -39,8 +46,11 @@ export default async function DashboardOrganizationLayout({
             <p className="text-xs font-medium uppercase tracking-wide text-zinc-500 dark:text-zinc-400">
               TextReach
             </p>
-            <p className="font-mono text-sm text-zinc-800 dark:text-zinc-200">
-              Org <span className="select-all">{organizationId}</span>
+            <p className="text-base font-semibold text-zinc-900 dark:text-zinc-50">
+              {organizationDisplayName ?? "Organization"}
+            </p>
+            <p className="mt-0.5 font-mono text-xs text-zinc-500 dark:text-zinc-400">
+              <span className="select-all">{organizationId}</span>
             </p>
           </div>
           <nav className="flex flex-wrap gap-3 text-sm font-medium">
@@ -51,10 +61,16 @@ export default async function DashboardOrganizationLayout({
               Contacts
             </Link>
             <Link
-              href={`${base}/contacts/import`}
+              href={`${base}/lists`}
               className="text-zinc-900 underline-offset-4 hover:underline dark:text-zinc-100"
             >
-              CSV import
+              Lists
+            </Link>
+            <Link
+              href={`${base}/tags`}
+              className="text-zinc-900 underline-offset-4 hover:underline dark:text-zinc-100"
+            >
+              Tags
             </Link>
             <Link
               href={`${base}/campaigns`}

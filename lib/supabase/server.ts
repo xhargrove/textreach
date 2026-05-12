@@ -2,8 +2,13 @@ import { cookies } from "next/headers";
 import { createServerClient } from "@supabase/ssr";
 import type { CookieOptions } from "@supabase/ssr";
 import type { Database } from "@/lib/supabase/database.types";
-import { getSupabasePublishableKey, getSupabaseUrl } from "./config";
+import { getSupabasePublishableKey, getSupabaseUrl } from "./env-public";
 
+/**
+ * User JWT + publishable key. Suitable for `auth.*` and for tenant queries **after RLS**
+ * is enabled on app tables. Without RLS, prefer `getSupabaseAdminClient()` behind membership checks —
+ * see `docs/supabase-client-audit.md`.
+ */
 export async function getSupabaseServerClient() {
   const cookieStore = await cookies();
   return createServerClient<Database>(getSupabaseUrl(), getSupabasePublishableKey(), {

@@ -4,6 +4,12 @@ import {
   isCampaignWorkerConfigured,
 } from "@/lib/worker/campaign-worker-auth";
 
+function req(authHeader: string) {
+  return new Request("http://localhost", {
+    headers: { authorization: authHeader },
+  });
+}
+
 describe("campaign worker auth helpers", () => {
   let snapshot: Record<string, string | undefined>;
 
@@ -34,19 +40,86 @@ describe("campaign worker auth helpers", () => {
     expect(isCampaignWorkerConfigured()).toBe(true);
   });
 
-  it("isCampaignWorkerAuthorized accepts worker secret", () => {
-    process.env.CAMPAIGN_SEND_WORKER_SECRET = "secret-a";
-    const req = new Request("http://localhost", {
-      headers: { authorization: "Bearer secret-a" },
-    });
-    expect(isCampaignWorkerAuthorized(req)).toBe(true);
+  it("isCampaignWorkerConfigured is false when whitespace-only secrets", () => {
+    process.env.CAMPAIGN_SEND_WORKER_SECRET = "   ";
+    process.env.CRON_SECRET = "\t";
+    expect(isCampaignWorkerConfigured()).toBe(false);
   });
 
-  it("isCampaignWorkerAuthorized accepts cron secret when set", () => {
-    process.env.CRON_SECRET = "cron-only";
-    const req = new Request("http://localhost", {
-      headers: { authorization: "Bearer cron-only" },
+  describe("single secret (backward compatible on both verbs)", () => {
+    it("accepts worker secret on cron and manual modes", () => {
+      process.env.CAMPAIGN_SEND_WORKER_SECRET = "only-worker";
+      expect(
+        isCampaignWorkerAuthorized(req("Bearer only-worker"), "cron"),
+      ).toBe(true);
+      expect(
+        isCampaignWorkerAuthorized(req("Bearer only-worker"), "manual"),
+      ).toBe(true);
     });
-    expect(isCampaignWorkerAuthorized(req)).toBe(true);
+
+    it("accepts cron secret on cron and manual modes", () => {
+      process.env.CRON_SECRET = "only-cron";
+      expect(
+        isCampaignWorkerAuthorized(req("Bearer only-cron"), "cron"),
+      ).toBe(true);
+      expect(
+        isCampaignWorkerAuthorized(req("Bearer only-cron"), "manual"),
+      ).toBe(true);
+    });
+  });
+
+  describe("both secrets set (GET=cron, POST=manual separation)", () => {
+    beforeEach(() => {
+      process.env.CAMPAIGN_SEND_WORKER_SECRET = "worker-key";
+      process.env.CRON_SECRET = "cron-key";
+    });
+
+    it("cron mode accepts only CRON_SECRET", () => {
+      expect(
+        isCampaignWorkerAuthorized(req("Bearer cron-key"), "cron"),
+      ).toBe(true);
+      expect(
+        isCampaignWorkerAuthorized(req("Bearer worker-key"), "cron"),
+      ).toBe(false);
+    });
+
+    it("manual mode accepts only CAMPAIGN_SEND_WORKER_SECRET", () => {
+      expect(
+        isCampaignWorkerAuthorized(req("Bearer worker-key"), "manual"),
+      ).toBe(true);
+      expect(
+        isCampaignWorkerAuthorized(req("Bearer cron-key"), "manual"),
+      ).toBe(false);
+    });
+  });
+
+  it("rejects missing or non-Bearer authorization", () => {
+    process.env.CAMPAIGN_SEND_WORKER_SECRET = "w";
+    expect(
+      isCampaignWorkerAuthorized(new Request("http://localhost"), "manual"),
+    ).toBe(false);
+    expect(
+      isCampaignWorkerAuthorized(
+        new Request("http://localhost", {
+          headers: { authorization: "Basic dGVzdA==" },
+        }),
+        "manual",
+      ),
+    ).toBe(false);
+    expect(
+      isCampaignWorkerAuthorized(
+        new Request("http://localhost", {
+          headers: { authorization: "Bearer wrong" },
+        }),
+        "manual",
+      ),
+    ).toBe(false);
+  });
+
+  it("Bearer comparison is case-insensitive on prefix only", () => {
+    process.env.CAMPAIGN_SEND_WORKER_SECRET = "tok";
+    expect(
+      isCampaignWorkerAuthorized(req("bearer tok"), "manual"),
+    ).toBe(true);
   });
 });

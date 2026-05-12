@@ -3,6 +3,7 @@
 import Link from "next/link";
 import { useState } from "react";
 import { zContactMutationResponse } from "@/lib/api/org-api-schemas";
+import { formatOrgApiUserMessage } from "@/lib/api/format-org-api-user-message";
 import { orgApiJson } from "@/lib/api/org-client";
 import type { ContactDto, ListSummary, TagSummary } from "@/lib/contacts/types";
 import {
@@ -99,7 +100,7 @@ export function ContactDetailClient({
     });
     setSaving(false);
     if (!res.ok) {
-      setError(`${res.error.code}: ${res.error.message}`);
+      setError(formatOrgApiUserMessage(res.error));
       return;
     }
     setContact(res.data.contact);
@@ -116,7 +117,7 @@ export function ContactDetailClient({
     });
     setSaving(false);
     if (!res.ok) {
-      setError(`${res.error.code}: ${res.error.message}`);
+      setError(formatOrgApiUserMessage(res.error));
       return;
     }
     setContact(res.data.contact);
@@ -138,7 +139,7 @@ export function ContactDetailClient({
         });
     setListBusy(null);
     if (!res.ok) {
-      setError(`${res.error.code}: ${res.error.message}`);
+      setError(formatOrgApiUserMessage(res.error));
       return;
     }
     setContact(res.data.contact);
@@ -160,7 +161,7 @@ export function ContactDetailClient({
         });
     setTagBusy(null);
     if (!res.ok) {
-      setError(`${res.error.code}: ${res.error.message}`);
+      setError(formatOrgApiUserMessage(res.error));
       return;
     }
     setContact(res.data.contact);
@@ -361,9 +362,10 @@ export function ContactDetailClient({
           Lists
         </h2>
         {allLists.length === 0 ? (
-          <p className="text-sm text-zinc-500">
-            No lists in this organization. Create lists via API or a future
-            admin screen.
+          <p className="text-sm text-zinc-600 dark:text-zinc-400">
+            No lists yet. Lists group contacts for campaigns; once they exist in
+            your organization (for example via the API), you can assign this
+            contact here.
           </p>
         ) : (
           <ul className="space-y-2">
@@ -397,9 +399,10 @@ export function ContactDetailClient({
           Tags
         </h2>
         {allTags.length === 0 ? (
-          <p className="text-sm text-zinc-500">
-            No tags in this organization. Create tags via API or a future
-            admin screen.
+          <p className="text-sm text-zinc-600 dark:text-zinc-400">
+            No tags yet. Tags label contacts for filtering and campaign audiences;
+            create them in your org (for example via the API), then assign them
+            here.
           </p>
         ) : (
           <ul className="space-y-2">

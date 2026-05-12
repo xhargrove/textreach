@@ -2,7 +2,7 @@
 
 import { createBrowserClient } from "@supabase/ssr";
 import type { Database } from "@/lib/supabase/database.types";
-import { getSupabasePublishableKey, getSupabaseUrl } from "./config";
+import { getSupabasePublishableKey, getSupabaseUrl } from "./env-public";
 
 let client: ReturnType<typeof createBrowserClient<Database>> | null = null;
 

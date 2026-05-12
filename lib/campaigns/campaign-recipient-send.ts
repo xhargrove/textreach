@@ -12,6 +12,11 @@ import { CampaignMessageStatus } from "@/lib/enums/canonical";
 import { getSupabaseAdminClient } from "@/lib/supabase/admin";
 import { sendOrgOutboundSms } from "@/lib/messaging/messaging-service";
 import { formatOutboundSendFailure } from "@/lib/campaigns/campaign-errors";
+import {
+  ProductionLogEvents,
+  logProductionAlert,
+  truncateForLog,
+} from "@/lib/observability/production-log";
 
 export type CampaignRecipientSendOutcome = "sent" | "failed" | "skipped";
 
@@ -76,17 +81,25 @@ export async function sendCampaignRecipientOutboundIfPending(input: {
     }
 
     if (!updatedRows || updatedRows.length === 0) {
-      console.error(
-        JSON.stringify({
-          event: "campaign_send_twilio_without_pending_row",
-          campaignMessageId: campaignMessageRow.id,
-          twilioMessageSid: messageSid,
-        }),
-      );
+      logProductionAlert({
+        event: ProductionLogEvents.CAMPAIGN_SEND_TWILIO_WITHOUT_PENDING_ROW,
+        organizationId,
+        campaignMessageId: campaignMessageRow.id,
+        contactId: campaignMessageRow.contactId,
+        twilioMessageSidSuffix: messageSid.slice(-8),
+      });
       return "skipped";
     }
     return "sent";
   } catch (e) {
+    const summary = truncateForLog(formatOutboundSendFailure(e), 320);
+    logProductionAlert({
+      event: ProductionLogEvents.CAMPAIGN_SEND_RECIPIENT_FAILED,
+      organizationId,
+      campaignMessageId: campaignMessageRow.id,
+      contactId: campaignMessageRow.contactId,
+      error: summary,
+    });
     await supabase
       .from("CampaignMessage")
       .update({

@@ -16,17 +16,22 @@ export const updateMessagingProfileBodySchema = z.object({
     .optional(),
 });
 
+const optionalTwilioPhoneSid = z.preprocess(
+  (val) => (val === "" ? null : val),
+  z.union([twilioPhoneSidSchema, z.null()]).optional(),
+);
+
 export const createSendingPhoneBodySchema = z.object({
   e164: z.string().min(3).max(32),
   label: z.string().max(200).optional().nullable(),
-  twilioSid: z.union([twilioPhoneSidSchema, z.null()]).optional(),
+  twilioSid: optionalTwilioPhoneSid,
   isDefault: z.boolean().optional(),
 });
 
 export const updateSendingPhoneBodySchema = z.object({
   e164: z.string().min(3).max(32).optional(),
   label: z.string().max(200).optional().nullable(),
-  twilioSid: z.union([twilioPhoneSidSchema, z.null()]).optional(),
+  twilioSid: optionalTwilioPhoneSid,
   isDefault: z.boolean().optional(),
 });
 

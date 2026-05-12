@@ -12,6 +12,8 @@ const eslintConfig = defineConfig([
     "out/**",
     "build/**",
     "next-env.d.ts",
+    // Node CommonJS utilities (`require` — @typescript-eslint/no-require-imports otherwise).
+    "scripts/**/*.cjs",
   ]),
 ]);
 

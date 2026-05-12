@@ -4,6 +4,12 @@ import { normalizeToE164 } from "@/lib/contacts/phone";
 import { formatOutboundSendFailure } from "@/lib/campaigns/campaign-errors";
 import { sendOrgOutboundSms } from "@/lib/messaging/messaging-service";
 import { getSupabaseAdminClient } from "@/lib/supabase/admin";
+import {
+  TwilioInboundLogEvents,
+  logTwilioInboundError,
+  logTwilioInboundWarn,
+  twilioInboundErrorSummary,
+} from "./twilio-inbound-log";
 import { EMPTY_SMS_TWIML } from "./twilio-sms-webhook";
 import type {
   SmsConversationDetailDto,
@@ -80,6 +86,9 @@ export async function processTwilioInboundSms(
   const supabase = getSupabaseAdminClient();
   const messageSid = params.MessageSid?.trim();
   if (!messageSid) {
+    logTwilioInboundWarn({
+      event: TwilioInboundLogEvents.MESSAGE_SID_MISSING,
+    });
     return { status: 400, twiml: EMPTY_SMS_TWIML };
   }
 
@@ -89,6 +98,10 @@ export async function processTwilioInboundSms(
     .eq("twilioMessageSid", messageSid)
     .maybeSingle();
   if (existing) {
+    logTwilioInboundWarn({
+      event: TwilioInboundLogEvents.DUPLICATE_MESSAGE_SID,
+      messageSid,
+    });
     return { status: 200, twiml: EMPTY_SMS_TWIML };
   }
 
@@ -99,7 +112,12 @@ export async function processTwilioInboundSms(
   const participant = normalizeToE164(fromRaw);
   const toE164 = normalizeToE164(toRaw);
   if (!participant || !toE164) {
-    console.warn("[twilio inbound] invalid From/To", { fromRaw, toRaw });
+    logTwilioInboundWarn({
+      event: TwilioInboundLogEvents.PHONE_NORMALIZATION_FAILED,
+      messageSid,
+      fromOk: Boolean(participant),
+      toOk: Boolean(toE164),
+    });
     return { status: 200, twiml: EMPTY_SMS_TWIML };
   }
 
@@ -110,25 +128,27 @@ export async function processTwilioInboundSms(
   const routes = routesRaw ?? [];
 
   if (routes.length === 0) {
-    console.warn("[twilio inbound] no org for To", { toE164 });
+    logTwilioInboundWarn({
+      event: TwilioInboundLogEvents.RECEIVER_ROUTE_MISSING,
+      messageSid,
+      toE164,
+    });
     return { status: 200, twiml: EMPTY_SMS_TWIML };
   }
 
   if (routes.length > 1) {
     const organizationIds = routes.map((r) => r.organizationId);
     const sendingPhoneNumberIds = routes.map((r) => r.id);
-    console.error(
-      JSON.stringify({
-        event: "twilio_inbound_route_ambiguous",
-        messageSid,
-        toE164,
-        organizationIds,
-        sendingPhoneNumberIds,
-        count: routes.length,
-        remediation:
-          "Remove duplicate SendingPhoneNumber rows for the same e164; DB enforces @@unique([e164]) on new writes.",
-      }),
-    );
+    logTwilioInboundError({
+      event: TwilioInboundLogEvents.ROUTE_AMBIGUOUS,
+      messageSid,
+      toE164,
+      organizationIds,
+      sendingPhoneNumberIds,
+      count: routes.length,
+      remediation:
+        "Remove duplicate SendingPhoneNumber rows for the same e164; DB enforces @@unique([e164]) on new writes.",
+    });
     // 503 Service Unavailable — Twilio retries; not 200 (which would drop the message silently).
     return { status: 503, twiml: EMPTY_SMS_TWIML };
   }
@@ -172,6 +192,13 @@ export async function processTwilioInboundSms(
     });
     if (msgError) throw new Error(`failed_insert_inbound_message:${msgError.message}`);
     await supabase.from("SmsConversation").update({ updatedAt: nowIso }).eq("id", conv.id);
+    logTwilioInboundWarn({
+      event: TwilioInboundLogEvents.PERSIST_OK,
+      messageSid,
+      organizationId,
+      conversationId: conv.id,
+      receivingSendingPhoneNumberId,
+    });
   } catch (e) {
     if (
       typeof e === "object" &&
@@ -180,9 +207,19 @@ export async function processTwilioInboundSms(
       ((e as { code?: string }).code === "23505" ||
         (e as { code?: string }).code === "P2002")
     ) {
+      logTwilioInboundWarn({
+        event: TwilioInboundLogEvents.UNIQUE_CONSTRAINT_IDEMPOTENT,
+        messageSid,
+        dbCode: (e as { code?: string }).code ?? null,
+      });
       return { status: 200, twiml: EMPTY_SMS_TWIML };
     }
-    console.error("[twilio inbound] persist failed", e);
+    logTwilioInboundError({
+      event: TwilioInboundLogEvents.PERSIST_FAILED,
+      messageSid,
+      organizationId,
+      error: twilioInboundErrorSummary(e),
+    });
     return { status: 500, twiml: EMPTY_SMS_TWIML };
   }
 

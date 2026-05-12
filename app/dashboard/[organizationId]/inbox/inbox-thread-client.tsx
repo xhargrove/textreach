@@ -7,6 +7,7 @@ import {
   zConversationReplyResponse,
   zPaginatedThreadMessages,
 } from "@/lib/api/org-api-schemas";
+import { formatOrgApiUserMessage } from "@/lib/api/format-org-api-user-message";
 import { orgApiJson } from "@/lib/api/org-client";
 import type {
   SmsConversationDetailDto,
@@ -85,7 +86,7 @@ export function InboxThreadClient({
     );
     setLoadingOlder(false);
     if (!res.ok) {
-      setError(`${res.error.code}: ${res.error.message}`);
+      setError(formatOrgApiUserMessage(res.error));
       return;
     }
     setMessages((prev) => {
@@ -118,7 +119,7 @@ export function InboxThreadClient({
       );
       setSending(false);
       if (!res.ok) {
-        setError(`${res.error.code}: ${res.error.message}`);
+        setError(formatOrgApiUserMessage(res.error));
         router.refresh();
         return;
       }

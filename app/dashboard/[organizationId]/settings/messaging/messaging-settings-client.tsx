@@ -8,6 +8,7 @@ import {
   zPhoneMutationResponse,
   zPhoneNumbersListResponse,
 } from "@/lib/api/org-api-schemas";
+import { formatOrgApiUserMessage } from "@/lib/api/format-org-api-user-message";
 import { orgApiJson } from "@/lib/api/org-client";
 import {
   alertErrorClass,
@@ -21,6 +22,25 @@ import {
   tdClass,
   thClass,
 } from "@/app/dashboard/ui";
+
+const MESSAGING_SERVICE_SID_PATTERN = /^MG[0-9a-f]{32}$/i;
+const TWILIO_PN_SID_PATTERN = /^PN[0-9a-f]{32}$/i;
+
+function messagingServiceSidClientError(trimmed: string): string | null {
+  if (trimmed === "") return null;
+  if (!MESSAGING_SERVICE_SID_PATTERN.test(trimmed)) {
+    return "Messaging Service SID must be MG followed by 32 hexadecimal characters (paste from Twilio → Messaging → Services).";
+  }
+  return null;
+}
+
+function twilioPnSidClientError(trimmed: string): string | null {
+  if (trimmed === "") return null;
+  if (!TWILIO_PN_SID_PATTERN.test(trimmed)) {
+    return "Twilio phone SID must be PN followed by 32 hexadecimal characters.";
+  }
+  return null;
+}
 
 type PhoneRow = {
   id: string;
@@ -63,6 +83,11 @@ export function MessagingSettingsClient({
     setError(null);
     setSuccess(null);
     const trimmed = messagingServiceSid.trim();
+    const mgErr = messagingServiceSidClientError(trimmed);
+    if (mgErr) {
+      setError(mgErr);
+      return;
+    }
     const payload: { messagingServiceSid?: string | null } = {};
     if (trimmed === "") {
       payload.messagingServiceSid = null;
@@ -76,7 +101,7 @@ export function MessagingSettingsClient({
     });
     setBusy(null);
     if (!res.ok) {
-      setError(`${res.error.code}: ${res.error.message}`);
+      setError(formatOrgApiUserMessage(res.error));
       return;
     }
     setMessagingServiceSid(res.data.profile.messagingServiceSid ?? "");
@@ -92,6 +117,11 @@ export function MessagingSettingsClient({
       setError("Phone number (E.164) is required.");
       return;
     }
+    const pnErr = twilioPnSidClientError(newTwilioSid.trim());
+    if (pnErr) {
+      setError(pnErr);
+      return;
+    }
     setBusy("add");
     const res = await orgApiJson(`${base}/messaging/phone-numbers`, zPhoneMutationResponse, {
       method: "POST",
@@ -104,7 +134,7 @@ export function MessagingSettingsClient({
     });
     setBusy(null);
     if (!res.ok) {
-      setError(`${res.error.code}: ${res.error.message}`);
+      setError(formatOrgApiUserMessage(res.error));
       return;
     }
     const listRes = await orgApiJson(
@@ -148,7 +178,7 @@ export function MessagingSettingsClient({
     );
     setBusy(null);
     if (!res.ok) {
-      setError(`${res.error.code}: ${res.error.message}`);
+      setError(formatOrgApiUserMessage(res.error));
       return;
     }
     setPhones((prev) =>
@@ -168,6 +198,9 @@ export function MessagingSettingsClient({
           SMS sending settings
         </h1>
         <div className="flex flex-wrap gap-2">
+          <Link href={`${dashBase}/inbox`} className={btnSecondaryClass}>
+            Inbox
+          </Link>
           <Link href={`${dashBase}/campaigns`} className={btnSecondaryClass}>
             Back to campaigns
           </Link>

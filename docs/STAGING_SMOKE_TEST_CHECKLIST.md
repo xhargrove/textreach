@@ -139,6 +139,27 @@ Use this on a **staging** deployment (real HTTPS, staging Supabase project, Twil
 
 ---
 
+## Runbook — expected log events & database states
+
+Use alongside sections **1–11**: after each major step, optionally confirm **logs** (no message bodies) and **DB** rows in Supabase SQL Editor or Prisma Studio (`DATABASE_URL`).
+
+| Step | User action | Expected HTTP | Expected log `event` (examples) | Expected DB / UI |
+|------|-------------|---------------|----------------------------------|------------------|
+| Signup | Submit `/auth/sign-up` | `200` / redirect | (none required); registration may log rate-limit only if enabled | New rows: `User`, `Organization`, `Membership`; Auth user in Supabase Auth |
+| Login | `/auth/sign-in` | `200` | — | Session cookie present |
+| Org access | Open `/dashboard/<orgId>/contacts` | `200` | — | Dashboard header shows org **name** + id |
+| Messaging settings | Save MG SID or add sending number | `200` | `messaging_*` only on failure paths | `OrganizationMessagingProfile`, `SendingPhoneNumber` rows |
+| Twilio webhook | Inbound SMS to configured number | Twilio sees **`200`** | Success path: `twilio_inbound_persist_ok` (no `Body` in log); signature fail: `twilio_inbound_signature_invalid`; ambiguous route: `twilio_inbound_route_ambiguous`; HTTP summary: `twilio_webhook_http_4xx` / `twilio_webhook_http_5xx` | New `SmsConversation` / `SmsConversationMessage` |
+| Campaign launch | Send campaign from UI | `200` | Post-launch: `campaign_send_after_launch_drain` or `campaign_send_after_launch_drain_failed` on error | `Campaign.status` → **SENDING**; `CampaignSendJob` **PENDING**/**RUNNING** |
+| Worker drain | Cron GET or manual POST worker | `200` JSON | `campaign_worker_batch_http_ok` with `processed` ≥ `0` | `CampaignSendJob` → **COMPLETED** or **FAILED** + `lastError` |
+| Outbound SMS | Handset receives SMS | — | On failure: `messaging_twilio_outbound_error`, `campaign_send_recipient_failed` | `CampaignMessage.status` **SENT** / **FAILED** |
+| Inbound reply | Reply from handset | Twilio **`200`** | Same webhook events as row above | Thread shows inbound in dashboard |
+| Inbox UI | Open inbox + thread | `200` | — | List + messages match DB |
+
+**Monitor reference:** [`docs/OBSERVABILITY.md`](OBSERVABILITY.md)
+
+---
+
 ## 12. Sign-off
 
 | Check | Pass? |
@@ -149,4 +170,4 @@ Use this on a **staging** deployment (real HTTPS, staging Supabase project, Twil
 
 ---
 
-**Related:** Architecture and env details — [`docs/HANDOFF.md`](HANDOFF.md).
+**Related:** Architecture and env details — [`docs/HANDOFF.md`](HANDOFF.md). **Filled staging evidence:** [`docs/STAGING_EXECUTION_RECORD.md`](STAGING_EXECUTION_RECORD.md).

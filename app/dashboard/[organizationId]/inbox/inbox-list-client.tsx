@@ -3,11 +3,14 @@
 import Link from "next/link";
 import { useCallback, useState } from "react";
 import { zPaginatedConversations } from "@/lib/api/org-api-schemas";
+import { formatOrgApiUserMessage } from "@/lib/api/format-org-api-user-message";
 import { orgApiJson } from "@/lib/api/org-client";
 import type { SmsConversationSummaryDto } from "@/lib/inbox/types";
 import {
   alertErrorClass,
+  btnPrimaryClass,
   btnSecondaryClass,
+  emptyStateClass,
   panelClass,
   tableWrapClass,
   tdClass,
@@ -52,7 +55,7 @@ export function InboxListClient({ organizationId, initial }: Props) {
       const res = await orgApiJson(`${basePath}?${qs}`, zPaginatedConversations);
       setLoading(false);
       if (!res.ok) {
-        setError(`${res.error.code}: ${res.error.message}`);
+        setError(formatOrgApiUserMessage(res.error));
         return;
       }
       if (opts.replace) {
@@ -86,26 +89,52 @@ export function InboxListClient({ organizationId, initial }: Props) {
       ) : null}
 
       <div className={panelClass}>
-        <div className={tableWrapClass}>
-          <table className="min-w-full border-collapse">
-            <thead>
-              <tr>
-                <th className={thClass}>From</th>
-                <th className={thClass}>Preview</th>
-                <th className={thClass}>Updated</th>
-                <th className={thClass} />
-              </tr>
-            </thead>
-            <tbody>
-              {rows.length === 0 ? (
+        {rows.length === 0 ? (
+          <div className={emptyStateClass}>
+            <p className="font-medium text-zinc-800 dark:text-zinc-200">
+              No conversations yet
+            </p>
+            <p className="mt-2">
+              When contacts reply to SMS sent from TextReach, threads show up here. Configure a sending number or Messaging Service first.
+            </p>
+            <div className="mt-4 flex flex-wrap justify-center gap-2">
+              <Link
+                href={`/dashboard/${organizationId}/settings/messaging`}
+                className={btnPrimaryClass}
+              >
+                SMS settings
+              </Link>
+              <Link
+                href={`/dashboard/${organizationId}/campaigns`}
+                className={btnSecondaryClass}
+              >
+                Campaigns
+              </Link>
+            </div>
+          </div>
+        ) : (
+          <div className={`relative ${tableWrapClass}`} aria-busy={loading}>
+            {loading ? (
+              <div
+                className="pointer-events-none absolute inset-0 z-10 flex items-center justify-center rounded-xl bg-white/70 dark:bg-zinc-950/70"
+                role="status"
+              >
+                <span className="text-sm text-zinc-600 dark:text-zinc-400">
+                  Loading…
+                </span>
+              </div>
+            ) : null}
+            <table className="min-w-full border-collapse">
+              <thead>
                 <tr>
-                  <td className={tdClass} colSpan={4}>
-                    No conversations yet. Inbound SMS to a configured sending
-                    number will appear here.
-                  </td>
+                  <th className={thClass}>From</th>
+                  <th className={thClass}>Preview</th>
+                  <th className={thClass}>Updated</th>
+                  <th className={thClass} />
                 </tr>
-              ) : (
-                rows.map((c) => (
+              </thead>
+              <tbody>
+                {rows.map((c) => (
                   <tr key={c.id}>
                     <td className={tdClass}>
                       <Link
@@ -142,11 +171,11 @@ export function InboxListClient({ organizationId, initial }: Props) {
                       </Link>
                     </td>
                   </tr>
-                ))
-              )}
-            </tbody>
-          </table>
-        </div>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
 
         {nextCursor ? (
           <div className="mt-4">

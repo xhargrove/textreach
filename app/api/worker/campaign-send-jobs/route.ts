@@ -4,21 +4,30 @@ import {
   isCampaignWorkerAuthorized,
   isCampaignWorkerConfigured,
 } from "@/lib/worker/campaign-worker-auth";
+import {
+  ProductionLogEvents,
+  logProductionAlert,
+  logProductionInfo,
+  logProductionWarn,
+  shortIdForLog,
+} from "@/lib/observability/production-log";
 
 export const runtime = "nodejs";
 
 /**
- * Campaign send worker: `Authorization: Bearer <CAMPAIGN_SEND_WORKER_SECRET>` or,
- * for Vercel Cron, `Bearer <CRON_SECRET>` (see `.env.example`).
+ * Campaign send worker:
+ * - **Both** `CAMPAIGN_SEND_WORKER_SECRET` and `CRON_SECRET` set: `GET` (Vercel Cron) must use `Bearer <CRON_SECRET>`;
+ *   `POST` must use `Bearer <CAMPAIGN_SEND_WORKER_SECRET>`.
+ * - **Only one** secret set: that token works on both verbs (backward compatible).
  *
- * POST accepts optional JSON `{ "maxJobs": number }`.
- * GET uses default maxJobs (for Vercel Cron, which issues GET).
+ * POST accepts optional JSON `{ "maxJobs": number }` (non-numbers ignored).
+ * GET uses default `maxJobs` 5; batch size is clamped inside `runCampaignSendJobWorkerBatch`.
  */
 async function handleWorker(request: Request, parseJsonBody: boolean) {
   if (!isCampaignWorkerConfigured()) {
-    console.error(
-      JSON.stringify({ event: "campaign_send_worker_secret_missing" }),
-    );
+    logProductionAlert({
+      event: ProductionLogEvents.CAMPAIGN_WORKER_SECRET_MISSING,
+    });
     return NextResponse.json(
       {
         error: {
@@ -31,13 +40,11 @@ async function handleWorker(request: Request, parseJsonBody: boolean) {
     );
   }
 
-  if (!isCampaignWorkerAuthorized(request)) {
-    console.warn(
-      JSON.stringify({
-        event: "campaign_send_worker_unauthorized",
-        hasAuthorizationHeader: Boolean(request.headers.get("authorization")),
-      }),
-    );
+  if (!isCampaignWorkerAuthorized(request, parseJsonBody ? "manual" : "cron")) {
+    logProductionWarn({
+      event: ProductionLogEvents.CAMPAIGN_WORKER_UNAUTHORIZED,
+      hasAuthorizationHeader: Boolean(request.headers.get("authorization")),
+    });
     return NextResponse.json(
       { error: { code: "UNAUTHORIZED", message: "Invalid worker credentials." } },
       { status: 401 },
@@ -62,6 +69,12 @@ async function handleWorker(request: Request, parseJsonBody: boolean) {
   }
 
   const result = await runCampaignSendJobWorkerBatch(maxJobs);
+  logProductionInfo({
+    event: ProductionLogEvents.CAMPAIGN_WORKER_BATCH_HTTP_OK,
+    processed: result.processed,
+    lastJobIdSuffix: shortIdForLog(result.lastJobId ?? undefined),
+    trigger: parseJsonBody ? "post" : "get",
+  });
   return NextResponse.json({ data: result });
 }
 

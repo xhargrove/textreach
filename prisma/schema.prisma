@@ -1,6 +1,5 @@
-// TextReach — canonical relational model for migrations and Prisma CLI only (`prisma migrate`, Studio).
-// HTTP/runtime data access uses Supabase JS + PostgREST; typings live in `lib/supabase/database.types.ts`.
-// SQL snapshot for hosted Supabase: `supabase/sql/textreach_public_schema.sql` — keep the three aligned on schema changes.
+// TextReach — relational model for Prisma CLI (`prisma migrate`, Studio). See `docs/SCHEMA_SYNC.md`.
+// Runtime data access uses Supabase JS + PostgREST; typings live in `lib/supabase/database.types.ts`.
 
 generator client {
   provider = "prisma-client"
@@ -23,14 +22,14 @@ enum ContactStatus {
 }
 
 model User {
-  id             String       @id @default(cuid())
-  supabaseAuthUserId String?  @unique
-  email          String?      @unique
-  passwordHash String?
-  name           String?
-  createdAt      DateTime     @default(now())
-  updatedAt      DateTime     @updatedAt
-  memberships    Membership[]
+  id                 String       @id @default(cuid())
+  supabaseAuthUserId String?      @unique
+  email              String?      @unique
+  passwordHash       String?
+  name               String?
+  createdAt          DateTime     @default(now())
+  updatedAt          DateTime     @updatedAt
+  memberships        Membership[]
 }
 
 enum CampaignStatus {
@@ -259,6 +258,9 @@ model Campaign {
 }
 
 /// One row per send attempt lifecycle for a campaign; worker claims PENDING jobs and runs Twilio sends.
+/// Postgres partial unique index (not representable in Prisma schema): `CampaignSendJob_active_campaign_unique`
+/// on (`campaignId`) WHERE status IN ('PENDING','RUNNING') — see `prisma/migrations/20260422120000_campaign_send_job/migration.sql`
+/// and `supabase/sql/textreach_public_schema.sql`.
 model CampaignSendJob {
   id             String                @id @default(cuid())
   organizationId String

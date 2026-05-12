@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   __resetProductionEnvGateForTests,
   assertProductionRuntimeEnvOnce,
@@ -24,6 +24,11 @@ describe("assertProductionRuntimeEnvOnce", () => {
     saved.NEXT_PUBLIC_SUPABASE_URL = process.env.NEXT_PUBLIC_SUPABASE_URL;
     saved.NEXT_PUBLIC_SUPABASE_ANON_KEY = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY;
     saved.SUPABASE_SERVICE_ROLE_KEY = process.env.SUPABASE_SERVICE_ROLE_KEY;
+    saved.TWILIO_ACCOUNT_SID = process.env.TWILIO_ACCOUNT_SID;
+    saved.TWILIO_AUTH_TOKEN = process.env.TWILIO_AUTH_TOKEN;
+    saved.TWILIO_WEBHOOK_BASE_URL = process.env.TWILIO_WEBHOOK_BASE_URL;
+    saved.CAMPAIGN_SEND_WORKER_SECRET = process.env.CAMPAIGN_SEND_WORKER_SECRET;
+    saved.CRON_SECRET = process.env.CRON_SECRET;
   });
 
   afterEach(() => {
@@ -46,6 +51,16 @@ describe("assertProductionRuntimeEnvOnce", () => {
     } else {
       process.env.SUPABASE_SERVICE_ROLE_KEY = saved.SUPABASE_SERVICE_ROLE_KEY;
     }
+    const restore = (key: keyof typeof saved) => {
+      const v = saved[key];
+      if (v === undefined) delete process.env[key];
+      else process.env[key] = v;
+    };
+    restore("TWILIO_ACCOUNT_SID");
+    restore("TWILIO_AUTH_TOKEN");
+    restore("TWILIO_WEBHOOK_BASE_URL");
+    restore("CAMPAIGN_SEND_WORKER_SECRET");
+    restore("CRON_SECRET");
   });
 
   it("does not throw outside production", () => {
@@ -63,5 +78,90 @@ describe("assertProductionRuntimeEnvOnce", () => {
     expect(() => assertProductionRuntimeEnvOnce()).toThrow(
       /SUPABASE_SERVICE_ROLE_KEY/,
     );
+  });
+
+  it("warns once when Twilio creds are missing in production", () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    setNodeEnvForTest("production");
+    delete process.env.NEXT_PHASE;
+    process.env.NEXT_PUBLIC_SUPABASE_URL = "https://example.supabase.co";
+    process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY = "anon";
+    process.env.SUPABASE_SERVICE_ROLE_KEY = "service";
+    delete process.env.TWILIO_ACCOUNT_SID;
+    delete process.env.TWILIO_AUTH_TOKEN;
+    delete process.env.TWILIO_WEBHOOK_BASE_URL;
+    delete process.env.CAMPAIGN_SEND_WORKER_SECRET;
+    delete process.env.CRON_SECRET;
+
+    assertProductionRuntimeEnvOnce();
+    const payloads = warn.mock.calls.map((c) => JSON.parse(c[0] as string));
+    expect(
+      payloads.some((p) => p.event === "textreach_production_twilio_missing"),
+    ).toBe(true);
+    expect(
+      payloads.some(
+        (p) => p.event === "textreach_production_twilio_webhook_base_missing",
+      ),
+    ).toBe(true);
+    expect(
+      payloads.some(
+        (p) => p.event === "textreach_production_worker_secrets_missing",
+      ),
+    ).toBe(true);
+    warn.mockRestore();
+  });
+
+  it("warns about webhook base and worker secrets but not Twilio when Twilio is set", () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    setNodeEnvForTest("production");
+    delete process.env.NEXT_PHASE;
+    process.env.NEXT_PUBLIC_SUPABASE_URL = "https://example.supabase.co";
+    process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY = "anon";
+    process.env.SUPABASE_SERVICE_ROLE_KEY = "service";
+    process.env.TWILIO_ACCOUNT_SID = "ACxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx";
+    process.env.TWILIO_AUTH_TOKEN = "token";
+    delete process.env.TWILIO_WEBHOOK_BASE_URL;
+    delete process.env.CAMPAIGN_SEND_WORKER_SECRET;
+    delete process.env.CRON_SECRET;
+
+    assertProductionRuntimeEnvOnce();
+    const payloads = warn.mock.calls.map((c) => JSON.parse(c[0] as string));
+    expect(
+      payloads.some((p) => p.event === "textreach_production_twilio_missing"),
+    ).toBe(false);
+    expect(
+      payloads.some(
+        (p) => p.event === "textreach_production_twilio_webhook_base_missing",
+      ),
+    ).toBe(true);
+    expect(
+      payloads.some(
+        (p) => p.event === "textreach_production_worker_secrets_missing",
+      ),
+    ).toBe(true);
+    warn.mockRestore();
+  });
+
+  it("does not warn about worker secrets when CRON_SECRET is set", () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    setNodeEnvForTest("production");
+    delete process.env.NEXT_PHASE;
+    process.env.NEXT_PUBLIC_SUPABASE_URL = "https://example.supabase.co";
+    process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY = "anon";
+    process.env.SUPABASE_SERVICE_ROLE_KEY = "service";
+    process.env.TWILIO_ACCOUNT_SID = "ACxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx";
+    process.env.TWILIO_AUTH_TOKEN = "token";
+    process.env.TWILIO_WEBHOOK_BASE_URL = "https://example.com";
+    delete process.env.CAMPAIGN_SEND_WORKER_SECRET;
+    process.env.CRON_SECRET = "cron-secret";
+
+    assertProductionRuntimeEnvOnce();
+    const payloads = warn.mock.calls.map((c) => JSON.parse(c[0] as string));
+    expect(
+      payloads.some(
+        (p) => p.event === "textreach_production_worker_secrets_missing",
+      ),
+    ).toBe(false);
+    warn.mockRestore();
   });
 });

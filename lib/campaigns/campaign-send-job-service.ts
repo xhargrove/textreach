@@ -10,6 +10,11 @@ import {
 } from "@/lib/campaigns/campaign-launch-execution";
 import { formatOutboundSendFailure } from "@/lib/campaigns/campaign-errors";
 import type { Database } from "@/lib/supabase/database.types";
+import {
+  ProductionLogEvents,
+  logProductionAlert,
+  logProductionWarn,
+} from "@/lib/observability/production-log";
 
 export type CampaignSendJobSummaryDto = {
   id: string;
@@ -118,13 +123,11 @@ export async function recoverStaleRunningCampaignSendJobs(): Promise<number> {
     if (updated && updated.length > 0) recovered += 1;
   }
   if (recovered > 0) {
-    console.warn(
-      JSON.stringify({
-        event: "campaign_send_job_stale_recovered",
-        count: recovered,
-        cutoffIso: cutoff.toISOString(),
-      }),
-    );
+    logProductionWarn({
+      event: ProductionLogEvents.CAMPAIGN_SEND_JOB_STALE_RECOVERED,
+      count: recovered,
+      cutoffIso: cutoff.toISOString(),
+    });
   }
   return recovered;
 }
@@ -168,13 +171,11 @@ async function markJobFailed(jobId: string, lastError: string): Promise<void> {
     })
     .eq("id", jobId);
   if (error) {
-    console.error(
-      JSON.stringify({
-        event: "campaign_send_job_mark_failed_update_error",
-        jobId,
-        message: error.message,
-      }),
-    );
+    logProductionAlert({
+      event: ProductionLogEvents.CAMPAIGN_SEND_JOB_MARK_FAILED_UPDATE_ERROR,
+      jobId,
+      message: error.message,
+    });
   }
 }
 
@@ -194,13 +195,12 @@ export async function executeCampaignSendJobWork(
 
   if (!campaign) {
     await markJobFailed(job.id, "campaign_missing_for_job");
-    console.error(
-      JSON.stringify({
-        event: "campaign_send_job_campaign_missing",
-        jobId: job.id,
-        campaignId: job.campaignId,
-      }),
-    );
+    logProductionAlert({
+      event: ProductionLogEvents.CAMPAIGN_SEND_JOB_CAMPAIGN_MISSING,
+      jobId: job.id,
+      organizationId: job.organizationId,
+      campaignId: job.campaignId,
+    });
     return;
   }
 
@@ -210,14 +210,13 @@ export async function executeCampaignSendJobWork(
       job.id,
       `campaign_not_sending:${c.status}`,
     );
-    console.error(
-      JSON.stringify({
-        event: "campaign_send_job_invalid_campaign_status",
-        jobId: job.id,
-        campaignId: job.campaignId,
-        status: c.status,
-      }),
-    );
+    logProductionAlert({
+      event: ProductionLogEvents.CAMPAIGN_SEND_JOB_INVALID_CAMPAIGN_STATUS,
+      jobId: job.id,
+      organizationId: job.organizationId,
+      campaignId: job.campaignId,
+      status: c.status,
+    });
     return;
   }
 
@@ -267,13 +266,12 @@ export async function executeCampaignSendJobWork(
   });
 
   if (!finalized) {
-    console.warn(
-      JSON.stringify({
-        event: "campaign_send_job_finalize_skipped",
-        jobId: job.id,
-        campaignId: job.campaignId,
-      }),
-    );
+    logProductionWarn({
+      event: ProductionLogEvents.CAMPAIGN_SEND_JOB_FINALIZE_SKIPPED,
+      jobId: job.id,
+      organizationId: job.organizationId,
+      campaignId: job.campaignId,
+    });
     await markJobFailed(
       job.id,
       "finalize_did_not_apply_campaign_not_sending_or_race",
@@ -290,13 +288,13 @@ export async function executeCampaignSendJobWork(
     })
     .eq("id", job.id);
   if (completeError) {
-    console.error(
-      JSON.stringify({
-        event: "campaign_send_job_complete_update_error",
-        jobId: job.id,
-        message: completeError.message,
-      }),
-    );
+    logProductionAlert({
+      event: ProductionLogEvents.CAMPAIGN_SEND_JOB_COMPLETE_UPDATE_ERROR,
+      jobId: job.id,
+      organizationId: job.organizationId,
+      campaignId: job.campaignId,
+      message: completeError.message,
+    });
   }
 }
 
@@ -318,14 +316,13 @@ export async function processNextCampaignSendJob(): Promise<{
     await executeCampaignSendJobWork(job);
   } catch (e) {
     const msg = formatOutboundSendFailure(e);
-    console.error(
-      JSON.stringify({
-        event: "campaign_send_job_execution_error",
-        jobId: job.id,
-        campaignId: job.campaignId,
-        error: msg,
-      }),
-    );
+    logProductionAlert({
+      event: ProductionLogEvents.CAMPAIGN_SEND_JOB_EXECUTION_ERROR,
+      jobId: job.id,
+      organizationId: job.organizationId,
+      campaignId: job.campaignId,
+      error: msg,
+    });
     await markJobFailed(job.id, msg);
     await abortCampaignLaunchAsFailed(
       job.campaignId,
@@ -337,13 +334,22 @@ export async function processNextCampaignSendJob(): Promise<{
   return { ran: true, jobId: job.id };
 }
 
+/** Clamp batch size for worker iterations (route POST body + internal callers). */
+export function clampWorkerBatchMaxJobs(maxJobs: number): number {
+  if (!Number.isFinite(maxJobs)) {
+    return 1;
+  }
+  const floored = Math.floor(maxJobs);
+  return Math.min(Math.max(floored, 1), 100);
+}
+
 /**
  * Drain up to `maxJobs` pending jobs in-process (cron / manual trigger).
  */
 export async function runCampaignSendJobWorkerBatch(
   maxJobs: number,
 ): Promise<{ processed: number; lastJobId?: string }> {
-  const cap = Math.min(Math.max(maxJobs, 1), 100);
+  const cap = clampWorkerBatchMaxJobs(maxJobs);
   let processed = 0;
   let lastJobId: string | undefined;
   for (let i = 0; i < cap; i += 1) {

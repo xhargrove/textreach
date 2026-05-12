@@ -3,6 +3,13 @@ import { runApi } from "@/lib/api/route-handler";
 import { requireOrganizationMember } from "@/lib/auth/require-org-member";
 import { launchCampaign } from "@/lib/campaigns/campaign-service";
 import { runCampaignSendJobWorkerBatch } from "@/lib/campaigns/campaign-send-job-service";
+import {
+  ProductionLogEvents,
+  logProductionAlert,
+  logProductionInfo,
+  shortIdForLog,
+  truncateForLog,
+} from "@/lib/observability/production-log";
 
 type RouteContext = {
   params: Promise<{ organizationId: string; campaignId: string }>;
@@ -38,23 +45,24 @@ export async function POST(request: Request, context: RouteContext) {
       after(() => {
         void runCampaignSendJobWorkerBatch(maxJobs)
           .then((r) => {
-            console.log(
-              JSON.stringify({
-                event: "campaign_send_after_launch_drain",
-                processed: r.processed,
-                lastJobId: r.lastJobId,
-                campaignId,
-              }),
-            );
+            logProductionInfo({
+              event: ProductionLogEvents.CAMPAIGN_AFTER_LAUNCH_DRAIN_OK,
+              organizationId,
+              campaignId,
+              processed: r.processed,
+              lastJobIdSuffix: shortIdForLog(r.lastJobId ?? undefined),
+            });
           })
           .catch((e: unknown) => {
-            console.error(
-              JSON.stringify({
-                event: "campaign_send_after_launch_drain_failed",
-                campaignId,
-                error: e instanceof Error ? e.message : String(e),
-              }),
-            );
+            logProductionAlert({
+              event: ProductionLogEvents.CAMPAIGN_AFTER_LAUNCH_DRAIN_FAILED,
+              organizationId,
+              campaignId,
+              error: truncateForLog(
+                e instanceof Error ? e.message : String(e),
+                400,
+              ),
+            });
           });
       });
     }

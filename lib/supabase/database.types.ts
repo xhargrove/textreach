@@ -1,12 +1,14 @@
 /**
  * Supabase `Database` shape for `@supabase/supabase-js` clients.
  *
- * Source of truth for Postgres: `supabase/sql/textreach_public_schema.sql`
- * (also reflected in `prisma/schema.prisma`). PostgREST returns timestamps as ISO strings.
+ * ## Source of truth (see `docs/SCHEMA_SYNC.md`)
+ * - **Postgres DDL:** `supabase/sql/textreach_public_schema.sql` must match what is deployed (including indexes Prisma cannot model).
+ * - **Migration history:** `prisma/migrations/*.sql` — apply with `prisma migrate deploy` when using Prisma against the same database.
+ * - **ORM model:** `prisma/schema.prisma` — keep consistent with the DDL above.
  *
- * When the Supabase CLI is linked to this project, prefer:
- *   `supabase gen types typescript --local` (or `--project-id …`)
- * and replace this file — until then this hand-maintained map is the single typed contract.
+ * PostgREST returns timestamps as ISO strings. Prefer regenerating from Supabase CLI when linked:
+ *   `supabase gen types typescript --project-id …`
+ * Otherwise update this file by hand when the SQL snapshot changes.
  */
 
 export type Json =
@@ -516,7 +518,20 @@ export type Database = {
           createdAt?: string;
           updatedAt?: string;
         };
-        Relationships: [];
+        Relationships: [
+          {
+            foreignKeyName: "CampaignSendJob_organizationId_fkey";
+            columns: ["organizationId"];
+            referencedRelation: "Organization";
+            referencedColumns: ["id"];
+          },
+          {
+            foreignKeyName: "CampaignSendJob_campaignId_fkey";
+            columns: ["campaignId"];
+            referencedRelation: "Campaign";
+            referencedColumns: ["id"];
+          },
+        ];
       };
       CampaignStatusTransition: {
         Row: {
@@ -543,7 +558,14 @@ export type Database = {
           reason?: string | null;
           createdAt?: string;
         };
-        Relationships: [];
+        Relationships: [
+          {
+            foreignKeyName: "CampaignStatusTransition_campaignId_fkey";
+            columns: ["campaignId"];
+            referencedRelation: "Campaign";
+            referencedColumns: ["id"];
+          },
+        ];
       };
       CampaignMessage: {
         Row: {
@@ -576,7 +598,20 @@ export type Database = {
           createdAt?: string;
           updatedAt?: string;
         };
-        Relationships: [];
+        Relationships: [
+          {
+            foreignKeyName: "CampaignMessage_campaignId_fkey";
+            columns: ["campaignId"];
+            referencedRelation: "Campaign";
+            referencedColumns: ["id"];
+          },
+          {
+            foreignKeyName: "CampaignMessage_contactId_fkey";
+            columns: ["contactId"];
+            referencedRelation: "Contact";
+            referencedColumns: ["id"];
+          },
+        ];
       };
       Segment: {
         Row: {

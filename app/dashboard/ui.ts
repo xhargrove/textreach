@@ -28,3 +28,7 @@ export const alertErrorClass =
 
 export const alertSuccessClass =
   "rounded-lg border border-emerald-200 bg-emerald-50 px-4 py-3 text-sm text-emerald-900 dark:border-emerald-900 dark:bg-emerald-950/40 dark:text-emerald-200";
+
+/** Centered empty state inside a panel (no table chrome). */
+export const emptyStateClass =
+  "rounded-lg border border-dashed border-zinc-200 bg-zinc-50/80 px-6 py-10 text-center text-sm leading-relaxed text-zinc-600 dark:border-zinc-700 dark:bg-zinc-900/40 dark:text-zinc-400";

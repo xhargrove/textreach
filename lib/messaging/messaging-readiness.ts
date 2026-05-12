@@ -1,5 +1,10 @@
 import { getSupabaseAdminClient } from "@/lib/supabase/admin";
 import { tryTwilioEnv, twilioEnvIssues } from "./twilio-env";
+import {
+  ProductionLogEvents,
+  logProductionAlert,
+  truncateForLog,
+} from "@/lib/observability/production-log";
 
 export type MessagingReadiness = {
   ready: boolean;
@@ -32,6 +37,12 @@ export async function evaluateMessagingReadiness(
       .eq("organizationId", organizationId)
       .maybeSingle();
     if (error) {
+      logProductionAlert({
+        event: ProductionLogEvents.MESSAGING_SEND_DB_ERROR,
+        organizationId,
+        operation: "readiness_explicit_sending_phone",
+        message: truncateForLog(error.message),
+      });
       throw new Error(`Failed to load sending phone number: ${error.message}`);
     }
     hasSender = Boolean(explicit?.e164?.trim());
@@ -47,6 +58,12 @@ export async function evaluateMessagingReadiness(
       .eq("organizationId", organizationId)
       .maybeSingle();
     if (profileError) {
+      logProductionAlert({
+        event: ProductionLogEvents.MESSAGING_SEND_DB_ERROR,
+        organizationId,
+        operation: "readiness_messaging_profile",
+        message: truncateForLog(profileError.message),
+      });
       throw new Error(
         `Failed to load messaging profile: ${profileError.message}`,
       );
@@ -60,6 +77,12 @@ export async function evaluateMessagingReadiness(
       .eq("isDefault", true)
       .maybeSingle();
     if (phoneError) {
+      logProductionAlert({
+        event: ProductionLogEvents.MESSAGING_SEND_DB_ERROR,
+        organizationId,
+        operation: "readiness_default_sending_phone",
+        message: truncateForLog(phoneError.message),
+      });
       throw new Error(`Failed to load default phone number: ${phoneError.message}`);
     }
 

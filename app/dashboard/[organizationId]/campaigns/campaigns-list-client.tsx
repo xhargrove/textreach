@@ -3,12 +3,14 @@
 import Link from "next/link";
 import { useCallback, useState } from "react";
 import { zPaginatedCampaigns } from "@/lib/api/org-api-schemas";
+import { formatOrgApiUserMessage } from "@/lib/api/format-org-api-user-message";
 import { orgApiJson } from "@/lib/api/org-client";
 import type { CampaignSummaryDto } from "@/lib/campaigns/types";
 import {
   alertErrorClass,
   btnPrimaryClass,
   btnSecondaryClass,
+  emptyStateClass,
   panelClass,
   tableWrapClass,
   tdClass,
@@ -69,7 +71,7 @@ export function CampaignsListClient({ organizationId, initial }: Props) {
       const res = await orgApiJson(`${basePath}?${qs}`, zPaginatedCampaigns);
       setLoading(false);
       if (!res.ok) {
-        setError(`${res.error.code}: ${res.error.message}`);
+        setError(formatOrgApiUserMessage(res.error));
         return;
       }
       if (opts.replace) {
@@ -110,36 +112,49 @@ export function CampaignsListClient({ organizationId, initial }: Props) {
       ) : null}
 
       <div className={panelClass}>
-        <div className={tableWrapClass}>
-          <table className="min-w-full border-collapse">
-            <thead>
-              <tr>
-                <th className={thClass}>Name</th>
-                <th className={thClass}>Status</th>
-                <th className={thClass}>Updated</th>
-                <th className={thClass} />
-              </tr>
-            </thead>
-            <tbody>
-              {campaigns.length === 0 ? (
+        {campaigns.length === 0 ? (
+          <div className={emptyStateClass}>
+            <p className="font-medium text-zinc-800 dark:text-zinc-200">
+              No campaigns yet
+            </p>
+            <p className="mt-2">
+              Draft a message, pick lists or tags as your audience, then send when you’re ready.
+            </p>
+            <div className="mt-4 flex flex-wrap justify-center gap-2">
+              <Link href={`${dashBase}/new`} className={btnPrimaryClass}>
+                New campaign
+              </Link>
+              <Link
+                href={`/dashboard/${organizationId}/settings/messaging`}
+                className={btnSecondaryClass}
+              >
+                SMS settings
+              </Link>
+            </div>
+          </div>
+        ) : (
+          <div className={`relative ${tableWrapClass}`} aria-busy={loading}>
+            {loading ? (
+              <div
+                className="pointer-events-none absolute inset-0 z-10 flex items-center justify-center rounded-xl bg-white/70 dark:bg-zinc-950/70"
+                role="status"
+              >
+                <span className="text-sm text-zinc-600 dark:text-zinc-400">
+                  Loading…
+                </span>
+              </div>
+            ) : null}
+            <table className="min-w-full border-collapse">
+              <thead>
                 <tr>
-                  <td
-                    className={tdClass}
-                    colSpan={4}
-                    style={{ textAlign: "center" }}
-                  >
-                    No campaigns yet.{" "}
-                    <Link
-                      href={`${dashBase}/new`}
-                      className="font-medium text-zinc-900 underline dark:text-zinc-100"
-                    >
-                      Create a draft
-                    </Link>
-                    .
-                  </td>
+                  <th className={thClass}>Name</th>
+                  <th className={thClass}>Status</th>
+                  <th className={thClass}>Updated</th>
+                  <th className={thClass} />
                 </tr>
-              ) : (
-                campaigns.map((c) => (
+              </thead>
+              <tbody>
+                {campaigns.map((c) => (
                   <tr key={c.id}>
                     <td className={tdClass}>
                       <Link
@@ -164,11 +179,11 @@ export function CampaignsListClient({ organizationId, initial }: Props) {
                       </Link>
                     </td>
                   </tr>
-                ))
-              )}
-            </tbody>
-          </table>
-        </div>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
 
         {nextCursor ? (
           <div className="mt-4">

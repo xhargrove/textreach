@@ -9,6 +9,7 @@ import {
   zMessagingReadinessDto,
   zPreviewRecipientCount,
 } from "@/lib/api/org-api-schemas";
+import { formatOrgApiUserMessage } from "@/lib/api/format-org-api-user-message";
 import { orgApiJson } from "@/lib/api/org-client";
 import { z } from "zod";
 import {
@@ -153,7 +154,7 @@ export function CampaignComposerClient({
         );
         setSaving(false);
         if (!res.ok) {
-          setError(`${res.error.code}: ${res.error.message}`);
+          setError(formatOrgApiUserMessage(res.error));
           return;
         }
         setSuccess("Draft saved.");
@@ -167,7 +168,7 @@ export function CampaignComposerClient({
       );
       setSaving(false);
       if (!res.ok) {
-        setError(`${res.error.code}: ${res.error.message}`);
+        setError(formatOrgApiUserMessage(res.error));
         return;
       }
       setCampaignId(res.data.campaign.id);
@@ -196,7 +197,7 @@ export function CampaignComposerClient({
     );
     setPreviewLoading(false);
     if (!res.ok) {
-      setError(`${res.error.code}: ${res.error.message}`);
+      setError(formatOrgApiUserMessage(res.error));
       return;
     }
     setPreviewCount(res.data.count);
@@ -231,7 +232,7 @@ export function CampaignComposerClient({
         });
         if (!cr.ok) {
           setLaunching(false);
-          setError(`${cr.error.code}: ${cr.error.message}`);
+          setError(formatOrgApiUserMessage(cr.error));
           return;
         }
         id = cr.data.campaign.id;
@@ -244,7 +245,7 @@ export function CampaignComposerClient({
         );
         if (!pr.ok) {
           setLaunching(false);
-          setError(`${pr.error.code}: ${pr.error.message}`);
+          setError(formatOrgApiUserMessage(pr.error));
           return;
         }
       }
@@ -256,7 +257,16 @@ export function CampaignComposerClient({
       );
       setLaunching(false);
       if (!lr.ok) {
-        setError(`${lr.error.code}: ${lr.error.message}`);
+        setError(formatOrgApiUserMessage(lr.error));
+        router.refresh();
+        return;
+      }
+      const launched = lr.data.campaign;
+      if (launched.status === "FAILED") {
+        setError(
+          launched.lastError?.trim() ||
+            "This campaign could not be sent. Check messaging settings and audience, then try again.",
+        );
         router.refresh();
         return;
       }
@@ -401,7 +411,16 @@ export function CampaignComposerClient({
             <p className={labelClass}>Lists</p>
             <div className="max-h-44 space-y-2 overflow-y-auto rounded-lg border border-zinc-200 p-3 dark:border-zinc-700">
               {audienceOptions.lists.length === 0 ? (
-                <p className="text-sm text-zinc-500">No lists yet.</p>
+                <p className="text-sm text-zinc-500">
+                  No lists yet. When lists exist in your org, assign them on each{" "}
+                  <Link
+                    href={`/dashboard/${organizationId}/contacts`}
+                    className="font-medium text-zinc-700 underline underline-offset-2 dark:text-zinc-300"
+                  >
+                    contact&apos;s page
+                  </Link>{" "}
+                  so they show up here for targeting.
+                </p>
               ) : (
                 audienceOptions.lists.map((l) => (
                   <label
@@ -424,7 +443,16 @@ export function CampaignComposerClient({
             <p className={labelClass}>Tags</p>
             <div className="max-h-44 space-y-2 overflow-y-auto rounded-lg border border-zinc-200 p-3 dark:border-zinc-700">
               {audienceOptions.tags.length === 0 ? (
-                <p className="text-sm text-zinc-500">No tags yet.</p>
+                <p className="text-sm text-zinc-500">
+                  No tags yet. Tags are assigned per{" "}
+                  <Link
+                    href={`/dashboard/${organizationId}/contacts`}
+                    className="font-medium text-zinc-700 underline underline-offset-2 dark:text-zinc-300"
+                  >
+                    contact
+                  </Link>
+                  ; once they exist in your org they appear here.
+                </p>
               ) : (
                 audienceOptions.tags.map((t) => (
                   <label
@@ -465,6 +493,12 @@ export function CampaignComposerClient({
               </option>
             ))}
           </select>
+          {audienceOptions.segments.length === 0 ? (
+            <p className="mt-2 text-xs text-zinc-500 dark:text-zinc-400">
+              No saved segments in this org yet. Segments are created via the API
+              and then show up in this list.
+            </p>
+          ) : null}
         </div>
 
         <div className="mt-4 flex flex-wrap items-center gap-3">

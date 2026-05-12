@@ -1,6 +1,6 @@
 import { NextResponse, type NextRequest } from "next/server";
 import { createServerClient } from "@supabase/ssr";
-import { getSupabasePublishableKey, getSupabaseUrl } from "./config";
+import { getSupabasePublishableKey, getSupabaseUrl } from "./env-public";
 
 export async function updateSupabaseSession(request: NextRequest) {
   let response = NextResponse.next({ request });

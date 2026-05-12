@@ -1,5 +1,16 @@
+import { randomUUID } from "node:crypto";
+
 import { ApiError } from "@/lib/api/errors";
 import { normalizeToE164 } from "@/lib/contacts/phone";
+import { getSupabaseAdminClient } from "@/lib/supabase/admin";
+import {
+  ProductionLogEvents,
+  logProductionAlert,
+  shortIdForLog,
+  truncateForLog,
+} from "@/lib/observability/production-log";
+import { evaluateMessagingReadiness } from "./messaging-readiness";
+import { getTwilioRestClient } from "./twilio-client";
 
 function throwIfPostgresUniqueViolation(
   error: { code?: string; message?: string } | null,
@@ -12,9 +23,6 @@ function throwIfPostgresUniqueViolation(
     throw ApiError.conflict(conflictMessage);
   }
 }
-import { getSupabaseAdminClient } from "@/lib/supabase/admin";
-import { evaluateMessagingReadiness } from "./messaging-readiness";
-import { getTwilioRestClient } from "./twilio-client";
 
 type SendingPhoneNumberRow = {
   id: string;
@@ -111,7 +119,8 @@ export async function listSendingPhoneNumbers(organizationId: string) {
   if (error) {
     throw new Error(`Failed to list sending phone numbers: ${error.message}`);
   }
-  return rows.map(phoneToDto);
+  const list = rows ?? [];
+  return list.map(phoneToDto);
 }
 
 export async function getSendingPhoneNumber(
@@ -180,14 +189,19 @@ export async function createSendingPhoneNumber(
     }
   }
 
+  const nowIso = new Date().toISOString();
+  const id = randomUUID();
   const { data: row, error } = await supabase
     .from("SendingPhoneNumber")
     .insert({
+      id,
       organizationId,
       e164,
       label: input.label?.trim() || null,
       twilioSid: input.twilioSid?.trim() || null,
       isDefault,
+      createdAt: nowIso,
+      updatedAt: nowIso,
     })
     .select(
       "id,organizationId,e164,label,twilioSid,isDefault,createdAt,updatedAt",
@@ -398,6 +412,15 @@ export async function sendOrgOutboundSms(
     sendingPhoneNumberId: input.sendingPhoneNumberId,
   });
   if (!readiness.ready) {
+    logProductionAlert({
+      event: ProductionLogEvents.MESSAGING_SEND_NOT_READY,
+      organizationId,
+      reasonCount: readiness.reasons.length,
+      reasonsPreview: truncateForLog(readiness.reasons.join(" | "), 450),
+      explicitSenderIdSuffix: shortIdForLog(
+        input.sendingPhoneNumberId ?? undefined,
+      ),
+    });
     throw new ApiError(
       422,
       "MESSAGING_NOT_READY",
@@ -427,10 +450,21 @@ export async function sendOrgOutboundSms(
   const explicitPhoneData = explicitPhone?.data ?? null;
   const explicitPhoneError = explicitPhone?.error ?? null;
   if (explicitPhoneError) {
+    logProductionAlert({
+      event: ProductionLogEvents.MESSAGING_SEND_DB_ERROR,
+      organizationId,
+      operation: "select_explicit_sending_phone",
+      message: truncateForLog(explicitPhoneError.message),
+    });
     throw new Error(`Failed to load explicit sender: ${explicitPhoneError.message}`);
   }
 
   if (input.sendingPhoneNumberId?.trim() && !explicitPhoneData) {
+    logProductionAlert({
+      event: ProductionLogEvents.MESSAGING_SEND_INVALID_EXPLICIT_SENDER,
+      organizationId,
+      sendingPhoneNumberIdSuffix: shortIdForLog(input.sendingPhoneNumberId),
+    });
     throw ApiError.notFound("Sending phone number not found");
   }
 
@@ -440,6 +474,12 @@ export async function sendOrgOutboundSms(
     .eq("organizationId", organizationId)
     .maybeSingle();
   if (profileError) {
+    logProductionAlert({
+      event: ProductionLogEvents.MESSAGING_SEND_DB_ERROR,
+      organizationId,
+      operation: "select_org_messaging_profile",
+      message: truncateForLog(profileError.message),
+    });
     throw new Error(`Failed to load messaging profile: ${profileError.message}`);
   }
   const messagingServiceSid = profile?.messagingServiceSid?.trim();
@@ -451,6 +491,12 @@ export async function sendOrgOutboundSms(
     .eq("isDefault", true)
     .maybeSingle();
   if (defaultPhoneError) {
+    logProductionAlert({
+      event: ProductionLogEvents.MESSAGING_SEND_DB_ERROR,
+      organizationId,
+      operation: "select_default_sending_phone",
+      message: truncateForLog(defaultPhoneError.message),
+    });
     throw new Error(`Failed to load default sender: ${defaultPhoneError.message}`);
   }
 
@@ -479,6 +525,11 @@ export async function sendOrgOutboundSms(
           ? msg.from
           : defaultPhone?.e164 ?? "";
       if (!from) {
+        logProductionAlert({
+          event: ProductionLogEvents.MESSAGING_TWILIO_MISSING_FROM,
+          organizationId,
+          mode: "messaging_service",
+        });
         throw new ApiError(
           500,
           "INTERNAL_ERROR",
@@ -501,6 +552,12 @@ export async function sendOrgOutboundSms(
     if (isTwilioHttpError(e)) {
       const msg =
         typeof e.message === "string" ? e.message : "Twilio request failed";
+      logProductionAlert({
+        event: ProductionLogEvents.MESSAGING_TWILIO_OUTBOUND_ERROR,
+        organizationId,
+        httpStatus: e.status,
+        message: truncateForLog(msg, 350),
+      });
       if (e.status >= 400 && e.status < 500) {
         throw ApiError.badRequest(msg);
       }
@@ -509,6 +566,10 @@ export async function sendOrgOutboundSms(
     throw e;
   }
 
+  logProductionAlert({
+    event: ProductionLogEvents.MESSAGING_CONFIG_INCONSISTENT,
+    organizationId,
+  });
   throw new ApiError(
     500,
     "INTERNAL_ERROR",
